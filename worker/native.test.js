@@ -551,7 +551,9 @@ test('masters and discs: a rip or a WEB-DL from a DCP plays; "Trip" is a title; 
     ['The.Grip.2025.DCP.2K', '120 GB', 'Cinema'], ["Charlotte's.Web.1973.DCP.2K", '150 GB', 'Cinema'],
     ['Webster.2014.2160p.BluRay.HEVC.DTS-HD.MA-GRP', '60 GB', 'Disc'], ['Movie.2025.WEB-DLRip.DCP', '40 GB', undefined],
     ['Movie.2025.1080p.WEB.DCP', '40 GB', undefined], ['Movie.2019.2160p.UHD.BluRay.HEVC.UHDRip-GRP', '20 GB', undefined],
-    ['Movie.DCP.WEBDLRip', '35 GB', undefined], ['Drip.2025.DCP.2K', '90 GB', 'Cinema']];
+    ['Movie.DCP.WEBDLRip', '35 GB', undefined], ['Drip.2025.DCP.2K', '90 GB', 'Cinema'],
+    ['Movie.2014.2160p.BluRayRip.HEVC', '20 GB', undefined], ['Movie.2014.1080p.BRip.AVC', '20 GB', undefined],
+    ['Movie.2025.2160p.DCP.Ukr Eng', '45 GB', undefined]];
   for (const [i, [title, size, badge]] of cases.entries()) {
     tmdbAnswers({ '/stream/movie/tt1.json': { streams: [row(title, size, i)] } });
     const [r] = (await (await streams('movie/tt1', env)).json()).streams;
