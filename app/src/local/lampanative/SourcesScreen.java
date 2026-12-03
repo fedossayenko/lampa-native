@@ -124,7 +124,7 @@ final class SourcesScreen extends Main.Part {
             return page(imdb, req.season(), req.episode(), req.langs(), from);
         }, p -> { // alive: not left
             for (Sources.Source s : p.streams()) { // each release once in all the pages: it plays once
-                if (req.autoplay() && Sources.plays(s) && s.hash().equals(req.prefer())) { // a remembered master: no
+                if (Sources.autoplays(s, req.autoplay(), req.prefer())) {
                     m.playback.play(req.f(), req.c(), req.season(), req.episode(), s.hash(), s.fileIdx(), s.title(),
                         req.level());
                 }

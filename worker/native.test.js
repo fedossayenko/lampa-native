@@ -3714,11 +3714,14 @@ test('kids: a page of films is listed, each one\'s US rating and dubs asked: Bul
   withTracker({
     'discover/movie': { results: [listedFilm(10, 'Film'), listedFilm(11, 'Silent', { popularity: 50 }), listedFilm(12, 'No poster', { poster_path: null })] },
     'movie/10': usFilm('', 'PG', 'NR'), 'movie/11': { ...usFilm('G'), imdb_id: 'tt2' },
-    '/api/torrents': [kz(40, 'Film.2016.1080p.BGAUDIO-SiSO', 'Film / Филм (2016)'), kz(41, 'Film.2.2016.BGAUDIO', 'Film 2 / Филм 2 (2016)')],
+    '/api/torrents': [kz(40, 'Film.2016.1080p.BGAUDIO-SiSO', 'Film / Филм (2016)'), kz(41, 'Film.2.2016.BGAUDIO', 'Film 2 / Филм 2 (2016)'),
+      kz(42, 'Silent.2016.DCP.ProRes.BGAUDIO', 'Silent (2016)')], // a cinema master: the stick can't play it, no dub
     '/v1/api/torrents/checkcached': { success: true, data: [] },
     '/stream/movie/tt1.json': { streams: [tio(1, 3), { ...tio(2, 2, ''), title: 'Film\n👤 0 💾 2 GB ⚙️ X\n🇷🇺' }] }, // seeded; not
-    '/stream/movie/tt2.json': { streams: [tio(3, 3, '🇬🇧'), { ...tio(2, 2, ''), title: 'Silent\n👤 0 💾 2 GB ⚙️ X\n🇷🇺' }] },
-  }, { 40: 4, 41: 9 });
+    '/stream/movie/tt2.json': { streams: [tio(3, 3, '🇬🇧'), { ...tio(2, 2, ''), title: 'Silent\n👤 0 💾 2 GB ⚙️ X\n🇷🇺' },
+      { ...tio(4, 5, ''), title: 'Silent.2016.DCP.ProRes.2K\n👤 5 💾 182 GB ⚙️ X\n🇷🇺',
+        behaviorHints: { filename: 'Silent.2016.DCP.ProRes.2K.mov' } }] }, // seeded, but a master
+  }, { 40: 4, 41: 9, 42: 5 });
   assert.equal((await kidsRefresh(e, kidsHour(0))).status, 204);
   const q = new URL(asked[0]).searchParams;
   assert.deepEqual(['certification_country', 'certification.lte', 'with_genres', 'include_adult', 'page'].map((k) => q.get(k)),

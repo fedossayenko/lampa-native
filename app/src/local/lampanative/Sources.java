@@ -232,6 +232,11 @@ final class Sources {
         return null;
     }
 
+    // Continue's autoplay: the release remembered, unless it can't play (a master tried once isn't tried again).
+    static boolean autoplays(Source s, boolean autoplay, String prefer) {
+        return autoplay && plays(s) && s.hash().equals(prefer);
+    }
+
     // Not a whole disc nor a cinema master (DCP, ProRes): the worker's badges for what the stick can't play.
     static boolean plays(Source s) {
         return !s.badges().contains("Disc") && !s.badges().contains("Cinema");

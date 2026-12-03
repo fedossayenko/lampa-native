@@ -1311,6 +1311,8 @@ const isDisc = (text, bytes, filename) => !/\.(mkv|mp4|avi|webm|mov)$/i.test(fil
 // An .mkv/.mp4 is never one; a "DCP-Rip" is an encode of one and plays, and so does a "2160p DCI 4K" encode unless
 // its file is a .mov/.mxf (zamunda.life's rows and some Torrentio ones have no file name: the name alone decides).
 const CINEMA = /prores|jpe?g[ ._-]?2000|\bj2k\b|\bdcp\b(?![ ._-]?rip)/i;
+const sizeBytes = (s) => { const m = String(s).match(/([\d.]+)\s*([KMGT])B/); return m ? parseFloat(m[1]) * UNIT[m[2]] : 0; };
+const unplayable = (text, bytes, filename) => isCinema(text, filename) || isDisc(text, bytes, filename);
 const isCinema = (text, filename = '') => !/\.(mkv|mp4|avi|webm)$/i.test(filename)
   && (CINEMA.test(text) || (/\.(mov|mxf)$/i.test(filename) && /\bdci\b/i.test(text)));
 
@@ -2975,7 +2977,8 @@ async function kidsBulgarian(env, type, name, year) {
   const title = latinWords(name);
   if (!title) return 0;
   const hashes = bulgarianOnes(await zamundaAsk(type === 'tv' ? title : `${title} ${year}`, true),
-    (t) => (type === 'tv' ? sameSeries(t, name, year) : sameFilm(t, name, year))).map(({ hash }) => hash);
+    (t) => (type === 'tv' ? sameSeries(t, name, year) : sameFilm(t, name, year))
+      && !unplayable(oneLine(t.title), sizeBytes(t.size))).map(({ hash }) => hash); // only what the stick can play
   if (!hashes.length) return 0;
   const [inBox, seeders] = await Promise.all([cachedOnTorBox(env, hashes), seedersOf(hashes)]);
   if (hashes.some((h) => inBox?.has(h) || seeders.get(h) > 0)) return 1;
@@ -2989,7 +2992,9 @@ async function kidsRussian(env, type, imdb) {
   return Number(((await res.json()).streams || []).some((st) => {
     const lines = String(st?.title || '').split('\n');
     const at = lines.findIndex((l) => l.includes('👤'));
-    return at >= 0 && Number((lines[at].match(/👤\s*(\d+)/) || [])[1]) > 0 && languagesOf(lines[at + 1] || '').includes('RU');
+    const filename = st?.behaviorHints?.filename;
+    return at >= 0 && Number((lines[at].match(/👤\s*(\d+)/) || [])[1]) > 0 && languagesOf(lines[at + 1] || '').includes('RU')
+      && !unplayable(`${st.name || ''} ${lines[0]} ${filename || ''}`, sizeBytes(lines[at]), filename);
   }));
 }
 

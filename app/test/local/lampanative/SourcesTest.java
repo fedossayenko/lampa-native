@@ -111,6 +111,8 @@ class SourcesTest {
         assert Sources.best(List.of(cinema, cached)) == cached; // Zootopia 2's DCP master was picked biggest-first
         assert Kids.pick(List.of(cinema, cached), "c") == cached; // nor when it is the one remembered
         assert !Sources.readsAudio(cinema, false, "", 3); // no MKV or MP4 in it to read
+        assert !Sources.autoplays(cinema, true, "c") && !Sources.autoplays(disc, true, "a") && Sources.autoplays(cached, true, cached.hash())
+            && !Sources.autoplays(cached, false, cached.hash());
         assert Sources.picture(big).equals(List.of("4K", "DV", "REMUX"));
         assert Sources.playsText(cached, "RU").equals("4K DV HDR · RU UA · ⚡\uFE0E cached, 21.7 GB")
             : Sources.playsText(cached, "RU");
