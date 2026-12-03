@@ -1303,7 +1303,7 @@ const UNIT = { K: 1e3, M: 1e6, G: 1e9, T: 1e12 };
 // which needs 15 GB+ (a "BluRay.HEVC.10bit" encode is a few GB). A single video file (Torrentio's file name) is never one.
 // ponytail: names only; TorBox's file list (checkcached list_files) would be exact for cached torrents, if names miss.
 // Release tags, not title words ("Road.Trip", "The.Grip", "Charlotte's.Web", "Webster"): shared by both checks.
-const RIP = /\b(dcp|web|bd|br|dvd|hd|hdtv|tv|cam|ts|sat|dvb|vhs|ppv|dl)[ ._-]?rip\b/i;
+const RIP = /(dcp|web|bd|br|dvd|hd|tv|cam|ts|sat|dvb|vhs|ppv|dl|ld)[ ._-]?rip\b/i; // UHDRip, WEBDLRip too
 const WEB = /\bweb[ ._-]?dl\b|\b\d{3,4}p[ ._-]web\b|\bweb[ ._-]\d{3,4}p\b/i;
 const DISC = /blu-?ray[ ._-]?disc|full[ ._-]?blu-?ray|complete[ ._-]+(uhd[ ._-]+)?blu-?ray|\bbdmv\b|\bbd(25|50|66|100)\b|\.iso\b/i;
 const isDisc = (text, bytes, filename) => !/\.(mkv|mp4|avi|webm|mov)$/i.test(filename || '') && (DISC.test(text)
