@@ -3746,7 +3746,9 @@ test('kids: a page of films is listed, each one\'s US rating and dubs asked: Bul
     '/stream/movie/tt1.json': { streams: [tio(1, 3), { ...tio(2, 2, ''), title: 'Film\n👤 0 💾 2 GB ⚙️ X\n🇷🇺' }] }, // seeded; not
     '/stream/movie/tt2.json': { streams: [tio(3, 3, '🇬🇧'), { ...tio(2, 2, ''), title: 'Silent\n👤 0 💾 2 GB ⚙️ X\n🇷🇺' },
       { ...tio(4, 5, ''), title: 'Silent.2016.DCP.ProRes.2K\n👤 5 💾 182 GB ⚙️ X\n🇷🇺',
-        behaviorHints: { filename: 'Silent.2016.DCP.ProRes.2K.mov' } }] }, // seeded, but a master
+        behaviorHints: { filename: 'Silent.2016.DCP.ProRes.2K.mov' } },
+      { ...tio(5, 9, ''), name: 'Torrentio\n1080p', title: 'Silent.2016.DCP.2K\n👤 5 💾 120 GB ⚙️ X\n🇷🇺',
+        behaviorHints: {} }] }, // seeded, but masters (a bare DCP judged by its name, not Torrentio's label)
   }, { 40: 4, 41: 9, 42: 5 });
   assert.equal((await kidsRefresh(e, kidsHour(0))).status, 204);
   const q = new URL(asked[0]).searchParams;
