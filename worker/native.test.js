@@ -533,12 +533,13 @@ test('cinema masters: last, "Cinema"; a plain .mov isn\'t one', async () => {
     row('Coyote.vs.Acme.2026.1080p.DCP.Ukr Eng', '6.99 GB', undefined, 10),
     row('Zootopia.2.2025.1440p.DCP.WEBRIP.AC3.SDR.H264', '15.31 GB', undefined, 11),
     row('The Odyssey - Prologue (2025) IMAX DCPrip 4K ProRes 4444 PCM 5.1-hutaoing', '39.32 GB', undefined, 12),
+    row('Road.Trip.2025.DCP.2K', '120 GB', undefined, 13), // "Trip" isn't a rip
   ] } });
   const body = await (await streams('movie/tt1', env)).json();
   const all = [...body.streams, ...(await (await streams('movie/tt1?from=6', env)).json()).streams];
   assert.deepEqual(all.map((r) => [r[4], r[3][0] === 'Cinema']),
     [['74.08 GB', false], ['20.1 GB', false], ['15.31 GB', false], ['9 GB', false], ['6.99 GB', false], ['5 GB', false],
-      ['4 GB', false], ['3 GB', false], ['2 GB', false], ['300 GB', true], ['182.3 GB', true], ['100 GB', true], ['39.32 GB', true]]);
+      ['4 GB', false], ['3 GB', false], ['2 GB', false], ['300 GB', true], ['182.3 GB', true], ['120 GB', true], ['100 GB', true], ['39.32 GB', true]]);
 });
 
 // Play: a TorBox link for one file of a torrent, for DDD. Only with the stick's token: the route adds torrents to
