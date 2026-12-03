@@ -364,7 +364,7 @@ final class Kids {
     }
 
     static Sources.Source pick(List<Sources.Source> found, String prefer) {
-        for (Sources.Source s : found) if (s.cached() == 1 && s.hash().equals(prefer)) return s;
+        for (Sources.Source s : found) if (s.cached() == 1 && Sources.plays(s) && s.hash().equals(prefer)) return s;
         return Sources.best(found);
     }
 

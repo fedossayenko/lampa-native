@@ -1308,7 +1308,9 @@ const isDisc = (text, bytes, filename) => !/\.(mkv|mp4|avi|webm|mov)$/i.test(fil
     && !/remux|x26[45]|\bweb|rip\b/i.test(text)));
 // Cinema masters don't play on the stick either: a DCP (JPEG 2000) or a ProRes .mov (Zootopia 2's 182.3 GB "DCP,
 // ProRes4444, 2K": ~225 Mbps, no decoder, DDD ends at once). One file, so isDisc lets it by: last, badged "Cinema".
+// A master is .mov or .mxf: an .mkv/.mp4 named so ("DCP-Rip", "2160p DCI 4K") is an encode of one and plays.
 const CINEMA = /\bdcp\b|prores|jpe?g[ ._-]?2000|\bj2k\b|\bdci\b/i;
+const isCinema = (text, filename) => !/\.(mkv|mp4|avi|webm)$/i.test(filename || '') && CINEMA.test(text);
 
 // Torrentio marks audio languages with country flags (🇬🇧 for English); no flags = an English release.
 function languagesOf(line) {
@@ -1570,9 +1572,9 @@ async function sources(request, env, ctx, kind, imdb, season, episode) {
     const filename = st.behaviorHints?.filename;
     const text = `${st.name || ''} ${lines[0]} ${filename || ''}`;
     const bytes = parseFloat(size) * (UNIT[(size.match(/([KMGT])B/) || [])[1]] || 0) || 0;
-    const cinema = CINEMA.test(text);
+    const cinema = isCinema(text, filename);
     const disc = cinema || isDisc(text, bytes, filename); // sorted last: neither plays
-    const badges = [...cinema ? ['Cinema'] : disc ? ['Disc'] : [], ...BADGES.map((group) => group.find(([, re]) => re.test(text))?.[0])]
+    const badges = [cinema ? 'Cinema' : disc ? 'Disc' : null, ...BADGES.map((group) => group.find(([, re]) => re.test(text))?.[0])]
       .filter(Boolean);
     all.push({
       bytes,

@@ -523,10 +523,12 @@ test('cinema masters: last, "Cinema"; a plain .mov isn\'t one', async () => {
     row('Movie.2025.JPEG2000.DCI.4K', '300 GB', 'Movie.mxf', 1),
     row('Zootopia 2', '20.1 GB', 'Zootopia 2.mkv', 2),
     row('Movie.2025.1080p.WEB-DL', '5 GB', 'Movie.mov', 3),
+    row('Movie.2025.2160p.DCI.4K.HEVC', '9 GB', 'Movie.2025.2160p.DCI.4K.HEVC.mkv', 4), // encodes of a master play
+    row('Movie.2025.DCP-Rip.1080p', '4 GB', 'Movie.2025.DCP-Rip.1080p.mkv', 5),
   ] } });
   const body = await (await streams('movie/tt1', env)).json();
   assert.deepEqual(body.streams.map((r) => [r[4], r[3][0] === 'Cinema']),
-    [['20.1 GB', false], ['5 GB', false], ['300 GB', true], ['182.3 GB', true]]);
+    [['20.1 GB', false], ['9 GB', false], ['5 GB', false], ['4 GB', false], ['300 GB', true], ['182.3 GB', true]]);
 });
 
 // Play: a TorBox link for one file of a torrent, for DDD. Only with the stick's token: the route adds torrents to
