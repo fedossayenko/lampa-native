@@ -1312,9 +1312,9 @@ const isDisc = (text, bytes, filename) => !/\.(mkv|mp4|avi|webm|mov)$/i.test(fil
 // its file is a .mov/.mxf (zamunda.life's rows and some Torrentio ones have no file name: the name alone decides).
 const CINEMA = /prores|jpe?g[ ._-]?2000|\bj2k\b|\bdcp\b(?![ ._-]?rip)/i;
 const sizeBytes = (s) => { const m = String(s).match(/([\d.]+)\s*([KMGT])B/); return m ? parseFloat(m[1]) * UNIT[m[2]] : 0; };
-const unplayable = (text, bytes, filename) => isCinema(text, filename) || isDisc(text, bytes, filename);
 const isCinema = (text, filename = '') => !/\.(mkv|mp4|avi|webm)$/i.test(filename)
   && (CINEMA.test(text) || (/\.(mov|mxf)$/i.test(filename) && /\bdci\b/i.test(text)));
+const unplayable = (text, bytes, filename) => isCinema(text, filename) || isDisc(text, bytes, filename);
 
 // Torrentio marks audio languages with country flags (🇬🇧 for English); no flags = an English release.
 function languagesOf(line) {
@@ -1575,7 +1575,7 @@ async function sources(request, env, ctx, kind, imdb, season, episode) {
     const size = (stats.match(/💾\s*([\d.]+\s*[KMGT]B)/) || [])[1] || '';
     const filename = st.behaviorHints?.filename;
     const text = `${st.name || ''} ${lines[0]} ${filename || ''}`;
-    const bytes = parseFloat(size) * (UNIT[(size.match(/([KMGT])B/) || [])[1]] || 0) || 0;
+    const bytes = sizeBytes(size);
     const cinema = isCinema(text, filename);
     const disc = cinema || isDisc(text, bytes, filename); // sorted last: neither plays
     const badges = [cinema ? 'Cinema' : disc ? 'Disc' : null, ...BADGES.map((group) => group.find(([, re]) => re.test(text))?.[0])]
