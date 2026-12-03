@@ -1306,6 +1306,9 @@ const DISC = /blu-?ray[ ._-]?disc|full[ ._-]?blu-?ray|complete[ ._-]+(uhd[ ._-]+
 const isDisc = (text, bytes, filename) => !/\.(mkv|mp4|avi|webm|mov)$/i.test(filename || '') && (DISC.test(text)
   || (bytes >= 15e9 && /\bblu-?ray\b/i.test(text) && /\b(avc|hevc|vc-?1|mpeg-?2)\b/i.test(text)
     && !/remux|x26[45]|\bweb|rip\b/i.test(text)));
+// Cinema masters don't play on the stick either: a DCP (JPEG 2000) or a ProRes .mov (Zootopia 2's 182.3 GB "DCP,
+// ProRes4444, 2K": ~225 Mbps, no decoder, DDD ends at once). One file, so isDisc lets it by: last, badged "Cinema".
+const CINEMA = /\bdcp\b|prores|jpe?g[ ._-]?2000|\bj2k\b|\bdci\b/i;
 
 // Torrentio marks audio languages with country flags (🇬🇧 for English); no flags = an English release.
 function languagesOf(line) {
@@ -1567,8 +1570,9 @@ async function sources(request, env, ctx, kind, imdb, season, episode) {
     const filename = st.behaviorHints?.filename;
     const text = `${st.name || ''} ${lines[0]} ${filename || ''}`;
     const bytes = parseFloat(size) * (UNIT[(size.match(/([KMGT])B/) || [])[1]] || 0) || 0;
-    const disc = isDisc(text, bytes, filename);
-    const badges = [...disc ? ['Disc'] : [], ...BADGES.map((group) => group.find(([, re]) => re.test(text))?.[0])]
+    const cinema = CINEMA.test(text);
+    const disc = cinema || isDisc(text, bytes, filename); // sorted last: neither plays
+    const badges = [...cinema ? ['Cinema'] : disc ? ['Disc'] : [], ...BADGES.map((group) => group.find(([, re]) => re.test(text))?.[0])]
       .filter(Boolean);
     all.push({
       bytes,

@@ -142,7 +142,7 @@ final class Sources {
     // Whether a row asks the worker to read its file's audio (GET /audio): cached, not read yet, while the list's
     // reads last (reads: the ones left), and not the release autoplay plays (Play reads that one itself).
     static boolean readsAudio(Source s, boolean autoplay, String prefer, int reads) {
-        return s.cached() == 1 && s.audio() == null && !s.badges().contains("Disc") // no MKV or MP4 to read
+        return s.cached() == 1 && s.audio() == null && plays(s) // no MKV or MP4 to read
             && !(autoplay && s.hash().equals(prefer)) && reads > 0;
     }
 
@@ -226,10 +226,15 @@ final class Sources {
     }
 
     // ▶ Play's release (Settings → Play picks: Best cached): the first cached one, the list being biggest first; never
-    // a whole disc (DDD can't play one). null: none cached.
+    // a whole disc or a cinema master (DDD can't play them). null: none cached.
     static Source best(List<Source> streams) {
-        for (Source s : streams) if (s.cached() == 1 && !s.badges().contains("Disc")) return s;
+        for (Source s : streams) if (s.cached() == 1 && plays(s)) return s;
         return null;
+    }
+
+    // Not a whole disc nor a cinema master (DCP, ProRes): the worker's badges for what the stick can't play.
+    static boolean plays(Source s) {
+        return !s.badges().contains("Disc") && !s.badges().contains("Cinema");
     }
 
     private static final List<String> PICTURE = List.of("4K", "1080p", "720p", "DV", "HDR", "HDR10+", "REMUX");

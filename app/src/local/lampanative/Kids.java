@@ -354,7 +354,7 @@ final class Kids {
                 Sources.Source s = pick(p.streams(), prefer);
                 if (s != null) return new Found(s, lang);
                 for (Sources.Source x : p.streams()) { // biggest first
-                    if (x.cached() == 0 && x.seeders() > 0 && !x.badges().contains("Disc")) cold = x;
+                    if (x.cached() == 0 && x.seeders() > 0 && Sources.plays(x)) cold = x;
                 }
                 from = p.next();
             } while (from > 0);
