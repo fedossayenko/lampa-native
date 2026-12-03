@@ -170,7 +170,7 @@ class KidsTest {
         assert Kids.pick(all, "cold").hash().equals("big") : "last played, no longer cached";
         java.util.Map<String, Sources.Page> pages = new java.util.HashMap<>();
         pages.put("BG0", page(6, source("a", 0, 3)));
-        pages.put("BG6", page(0, source("b", 0, 2), source("dead", 0, 0), source("disc", 0, 5, "Disc"), source("?", -1, 5)));
+        pages.put("BG6", page(0, source("b", 0, 2), source("dead", 0, 0), source("disc", 0, 5, "Disc"), source("master", 0, 4, "Cinema"), source("?", -1, 5)));
         pages.put("RU0", page(6, source("c", 0, 9)));
         pages.put("RU6", page(0, source("d", 1, 9)));
         Kids.Pages from = (lang, at) -> pages.get(lang + at);
