@@ -547,7 +547,10 @@ test('masters and discs: a rip or a WEB-DL from a DCP plays; "Trip" is a title; 
   const row = (title, size, i) => ({ name: 'Torrentio\n4k', title: `${title}\n👤 1 💾 ${size} ⚙️ x`, infoHash: hash(100 + i) });
   const cases = [['Movie.2025.DCP-Rip.2K', '40 GB', undefined], ['Movie.2025.DCP.WEB-DL', '35 GB', undefined],
     ['Road.Trip.2014.2160p.BluRay.HEVC.DTS-HD.MA.5.1-GRP', '80 GB', 'Disc'],
-    ['Movie.2014.2160p.BluRay.HEVC.BDRip', '20 GB', undefined], ['Movie.2025.DCP.2K', '?', 'Cinema']];
+    ['Movie.2014.2160p.BluRay.HEVC.BDRip', '20 GB', undefined], ['Movie.2025.DCP.2K', '?', 'Cinema'],
+    ['The.Grip.2025.DCP.2K', '120 GB', 'Cinema'], ["Charlotte's.Web.1973.DCP.2K", '150 GB', 'Cinema'],
+    ['Webster.2014.2160p.BluRay.HEVC.DTS-HD.MA-GRP', '60 GB', 'Disc'], ['Movie.2025.WEB-DLRip.DCP', '40 GB', undefined],
+    ['Movie.2025.1080p.WEB.DCP', '40 GB', undefined]];
   for (const [i, [title, size, badge]] of cases.entries()) {
     tmdbAnswers({ '/stream/movie/tt1.json': { streams: [row(title, size, i)] } });
     const [r] = (await (await streams('movie/tt1', env)).json()).streams;

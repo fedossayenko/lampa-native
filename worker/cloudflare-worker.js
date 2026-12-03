@@ -1302,11 +1302,13 @@ const UNIT = { K: 1e3, M: 1e6, G: 1e9, T: 1e12 };
 // scene name of an untouched disc ("2160p.BluRay.HEVC.DTS-HD.MA.5.1-TASTED": a disc's codec, not a remux, not encoded),
 // which needs 15 GB+ (a "BluRay.HEVC.10bit" encode is a few GB). A single video file (Torrentio's file name) is never one.
 // ponytail: names only; TorBox's file list (checkcached list_files) would be exact for cached torrents, if names miss.
-const RIP = /(?<!\bt)rip\b/i; // DCPrip, WEBRip, BDRip, CAMRip; not the word "Trip" ("Road.Trip")
+// Release tags, not title words ("Road.Trip", "The.Grip", "Charlotte's.Web", "Webster"): shared by both checks.
+const RIP = /\b(dcp|web|bd|br|dvd|hd|hdtv|tv|cam|ts|sat|dvb|vhs|ppv|dl)[ ._-]?rip\b/i;
+const WEB = /\bweb[ ._-]?dl\b|\b\d{3,4}p[ ._-]web\b|\bweb[ ._-]\d{3,4}p\b/i;
 const DISC = /blu-?ray[ ._-]?disc|full[ ._-]?blu-?ray|complete[ ._-]+(uhd[ ._-]+)?blu-?ray|\bbdmv\b|\bbd(25|50|66|100)\b|\.iso\b/i;
 const isDisc = (text, bytes, filename) => !/\.(mkv|mp4|avi|webm|mov)$/i.test(filename || '') && (DISC.test(text)
   || (bytes >= 15e9 && /\bblu-?ray\b/i.test(text) && /\b(avc|hevc|vc-?1|mpeg-?2)\b/i.test(text)
-    && !/remux|x26[45]|\bweb/i.test(text) && !RIP.test(text)));
+    && !/remux|x26[45]/i.test(text) && !WEB.test(text) && !RIP.test(text)));
 // Cinema masters don't play on the stick either: a DCP (JPEG 2000) or a ProRes .mov (Zootopia 2's 182.3 GB "DCP,
 // ProRes4444, 2K": ~225 Mbps, no decoder, DDD ends at once). One file, so isDisc lets it by: last, badged "Cinema".
 // An .mkv/.mp4 is never one. ProRes or JPEG 2000 named is one. "DCP" alone is mostly where an encode came from
@@ -1314,10 +1316,10 @@ const isDisc = (text, bytes, filename) => !/\.(mkv|mp4|avi|webm|mov)$/i.test(fil
 // 30 GB+ or of no known size (a feature's DCP is 100-200 GB; a short 2K one ~40). "DCI 4K" only on a .mov/.mxf. zamunda.life's rows and some Torrentio
 // ones have no file name: the name alone decides.
 const CINEMA = /prores|jpe?g[ ._-]?2000|\bj2k\b/i;
-const ENCODED = /\b([hx][ .]?26[45]|hevc|avc|av1|xvid)\b|\bweb(?:dl)?\b/i;
+const ENCODED = /\b([hx][ .]?26[45]|hevc|avc|av1|xvid)\b/i;
 const sizeBytes = (s) => { const m = String(s).match(/([\d.]+)\s*([KMGT])B/); return m ? parseFloat(m[1]) * UNIT[m[2]] : 0; };
 const isCinema = (text, bytes, filename = '') => !/\.(mkv|mp4|avi|webm)$/i.test(filename)
-  && (CINEMA.test(text) || (/\bdcp\b/i.test(text) && (bytes >= 30e9 || !bytes) && !ENCODED.test(text) && !RIP.test(text))
+  && (CINEMA.test(text) || (/\bdcp\b/i.test(text) && (bytes >= 30e9 || !bytes) && !ENCODED.test(text) && !WEB.test(text) && !RIP.test(text))
     || (/\.(mov|mxf)$/i.test(filename) && /\bdci\b/i.test(text)));
 const unplayable = (text, bytes, filename) => isCinema(text, bytes, filename) || isDisc(text, bytes, filename);
 
