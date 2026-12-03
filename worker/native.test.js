@@ -543,6 +543,18 @@ test('cinema masters: last, "Cinema"; a plain .mov isn\'t one', async () => {
       ['4 GB', false], ['3 GB', false], ['2 GB', false], ['300 GB', true], ['182.3 GB', true], ['120 GB', true], ['100 GB', true], ['40 GB', true], ['39.32 GB', true]]);
 });
 
+test('masters and discs: a rip or a WEB-DL from a DCP plays; "Trip" is a title; a bare DCP of unknown size is one', async () => {
+  const row = (title, size, i) => ({ name: 'Torrentio\n4k', title: `${title}\n👤 1 💾 ${size} ⚙️ x`, infoHash: hash(100 + i) });
+  const cases = [['Movie.2025.DCP-Rip.2K', '40 GB', undefined], ['Movie.2025.DCP.WEB-DL', '35 GB', undefined],
+    ['Road.Trip.2014.2160p.BluRay.HEVC.DTS-HD.MA.5.1-GRP', '80 GB', 'Disc'],
+    ['Movie.2014.2160p.BluRay.HEVC.BDRip', '20 GB', undefined], ['Movie.2025.DCP.2K', '?', 'Cinema']];
+  for (const [i, [title, size, badge]] of cases.entries()) {
+    tmdbAnswers({ '/stream/movie/tt1.json': { streams: [row(title, size, i)] } });
+    const [r] = (await (await streams('movie/tt1', env)).json()).streams;
+    assert.equal(['Disc', 'Cinema'].includes(r[3][0]) ? r[3][0] : undefined, badge, title);
+  }
+});
+
 // Play: a TorBox link for one file of a torrent, for DDD. Only with the stick's token: the route adds torrents to
 // the TorBox account and hands out its download links.
 const playEnv = { ...streamsEnv, PLAY_TOKEN: 'stick-token' };
