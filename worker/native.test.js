@@ -544,7 +544,7 @@ test('cinema masters: last, "Cinema"; a plain .mov isn\'t one', async () => {
 });
 
 test('masters and discs: a rip or a WEB-DL from a DCP plays; "Trip" is a title; a bare DCP of unknown size is one', async () => {
-  const row = (title, size, i) => ({ name: 'Torrentio\n4k', title: `${title}\n👤 1 💾 ${size} ⚙️ x`, infoHash: hash(100 + i) });
+  const row = (title, size, i, name = 'Torrentio\n4k') => ({ name, title: `${title}\n👤 1 💾 ${size} ⚙️ x`, infoHash: hash(100 + i) });
   const cases = [['Movie.2025.DCP-Rip.2K', '40 GB', undefined], ['Movie.2025.DCP.WEB-DL', '35 GB', undefined],
     ['Road.Trip.2014.2160p.BluRay.HEVC.DTS-HD.MA.5.1-GRP', '80 GB', 'Disc'],
     ['Movie.2014.2160p.BluRay.HEVC.BDRip', '20 GB', undefined], ['Movie.2025.DCP.2K', '?', 'Cinema'],
@@ -553,9 +553,10 @@ test('masters and discs: a rip or a WEB-DL from a DCP plays; "Trip" is a title; 
     ['Movie.2025.1080p.WEB.DCP', '40 GB', undefined], ['Movie.2019.2160p.UHD.BluRay.HEVC.UHDRip-GRP', '20 GB', undefined],
     ['Movie.DCP.WEBDLRip', '35 GB', undefined], ['Drip.2025.DCP.2K', '90 GB', 'Cinema'],
     ['Movie.2014.2160p.BluRayRip.HEVC', '20 GB', undefined], ['Movie.2014.1080p.BRip.AVC', '20 GB', undefined],
-    ['Movie.2025.2160p.DCP.Ukr Eng', '45 GB', undefined]];
-  for (const [i, [title, size, badge]] of cases.entries()) {
-    tmdbAnswers({ '/stream/movie/tt1.json': { streams: [row(title, size, i)] } });
+    ['Movie.2025.2160p.DCP.Ukr Eng', '45 GB', undefined],
+    ['Movie.2025.DCP.2K', '120 GB', 'Cinema', 'Torrentio\n1440p'], ['Movie.2025.DCP.2K', '120 GB', 'Cinema', 'Torrentio\n1080p']];
+  for (const [i, [title, size, badge, name]] of cases.entries()) {
+    tmdbAnswers({ '/stream/movie/tt1.json': { streams: [row(title, size, i, name)] } });
     const [r] = (await (await streams('movie/tt1', env)).json()).streams;
     assert.equal(['Disc', 'Cinema'].includes(r[3][0]) ? r[3][0] : undefined, badge, title);
   }

@@ -1584,8 +1584,9 @@ async function sources(request, env, ctx, kind, imdb, season, episode) {
     const filename = st.behaviorHints?.filename;
     const text = `${st.name || ''} ${lines[0]} ${filename || ''}`;
     const bytes = sizeBytes(size);
-    const cinema = isCinema(text, bytes, filename);
-    const disc = cinema || isDisc(text, bytes, filename); // sorted last: neither plays
+    const release = `${lines[0]} ${filename || ''}`; // not st.name: Torrentio's label ("1440p" for a 2K master)
+    const cinema = isCinema(release, bytes, filename);
+    const disc = cinema || isDisc(release, bytes, filename); // sorted last: neither plays
     const badges = [cinema ? 'Cinema' : disc ? 'Disc' : null, ...BADGES.map((group) => group.find(([, re]) => re.test(text))?.[0])]
       .filter(Boolean);
     all.push({
@@ -3002,7 +3003,7 @@ async function kidsRussian(env, type, imdb) {
     const at = lines.findIndex((l) => l.includes('👤'));
     const filename = st?.behaviorHints?.filename;
     return at >= 0 && Number((lines[at].match(/👤\s*(\d+)/) || [])[1]) > 0 && languagesOf(lines[at + 1] || '').includes('RU')
-      && !unplayable(`${st.name || ''} ${lines[0]} ${filename || ''}`, sizeBytes(lines[at]), filename);
+      && !unplayable(`${lines[0]} ${filename || ''}`, sizeBytes(lines[at]), filename); // not Torrentio's label
   }));
 }
 
