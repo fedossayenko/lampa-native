@@ -180,9 +180,16 @@ class KidsTest {
         pages.put("BG6", page(0, source("e", 1, 1)));
         assert Kids.find("BG,RU", null, from).equals(new Kids.Found(source("e", 1, 1), "BG"));
         assert Kids.find("BG", null, (lang, at) -> page(0, source("dead", 0, 0))) == null;
+        assert Kids.find("BG", null, (lang, at) -> page(0)) == null : "no releases: nothing, not an error";
+        try {
+            Kids.find("BG,RU", null, (lang, at) -> page(0, source("?", -1, 5)));
+            assert false : "TorBox unchecked: not \"nothing ready\"";
+        } catch (java.io.IOException e) {
+            // KidsScreen: "Can't find it now. Try again."
+        }
     }
 
     private static Sources.Page page(int next, Sources.Source... s) {
-        return new Sources.Page(List.of(s), next, s.length, List.of());
+        return new Sources.Page(List.of(s), next, s.length, List.of(), null);
     }
 }

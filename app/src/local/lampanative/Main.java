@@ -868,17 +868,19 @@ public class Main extends Activity {
         String audio = audioNames();
         list.addView(ux.text(cub.coming().isEmpty() ? account() == null ? "Sign in to CUB in Settings: what's coming comes "
             + "from your history." : "Nothing new for the series you watch in the next four weeks." : "Next episodes of "
-            + "the series you watch, and films from My list, for the next four weeks. The days are when an episode airs"
+            + "the series you watch for the next four weeks, and films from My list. The days are when an episode airs"
             + (audio == null ? "; Out once a release of it is." : " in English; " + audio + " audio usually follows a few "
             + "days later, and Out means a release with it is there."), 16, 0xff9a9a9a));
         LocalDate today = LocalDate.now();
         LinearLayout day = null;
-        String at = null;
+        String at = null, named = null;
         View first = null;
         for (Cub.Coming x : cub.coming()) {
             if (!x.date().equals(at)) { // a day: its name and date on the left, its rows on the right
                 at = x.date();
-                String[] d = Cub.day(at, today);
+                String[] d = Cub.comingDay(at, today);
+                if (d[0].equals("Later") && d[0].equals(named)) d[0] = ""; // Later once, each date under it
+                else named = d[0];
                 LinearLayout group = new LinearLayout(this);
                 LinearLayout when = new LinearLayout(this);
                 when.setOrientation(LinearLayout.VERTICAL);
@@ -924,7 +926,7 @@ public class Main extends Activity {
             if (film.imdb().isEmpty()) return null;
             Sources.Page p = Sources.parse(new String(read(Sources.url(film.imdb(), x.season(), x.episode(), langs,
                 0)), StandardCharsets.UTF_8));
-            if (Sources.best(p.streams()) == null) return null;
+            if (Sources.best(p) == null) return null;
             SpannableStringBuilder cached = new SpannableStringBuilder(Sources.BOLT + " Cached");
             cached.setSpan(new Ui.Tint(Home.GREEN, 0xff0a7d3e), 0, cached.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             return cached;
@@ -1039,12 +1041,13 @@ public class Main extends Activity {
                 if (series || f.imdb().isEmpty()) return;
                 Sources.Page p = Sources.parse(new String(read(Sources.url(f.imdb(), 0, 0, langs(), 0)),
                     StandardCharsets.UTF_8));
-                Sources.Source s = Sources.best(p.streams());
+                Sources.Source s = Sources.best(p);
                 ui.post(() -> {
                     if (overlay != panel) return;
                     if (picks) {
                         best[0] = s;
-                        playing.setText(s != null ? Sources.playsText(s, langs()) : "Nothing cached: OK lists the sources");
+                        playing.setText(s != null ? Sources.playsText(s, langs()) : Sources.unchecked(p.streams())
+                            ? "TorBox isn't answering: OK lists the sources" : "Nothing cached: OK lists the sources");
                     }
                     listing.setText(p.total() + " found · " + shownLangs());
                 });
@@ -1272,8 +1275,10 @@ public class Main extends Activity {
                 for (int[] at : last) {
                     String label = "S" + at[0] + " E" + at[1];
                     String[] e = told.stream().filter(x -> x[0].equals(label)).findFirst().orElse(null);
+                    // its season not read: TMDB didn't answer, not "no summary"
                     LinearLayout r = ux.sheetRow(e == null || e[1].isEmpty() ? label : label + " · " + e[1],
-                        e == null || e[2].isEmpty() ? "No summary on TMDB" : e[2], null, v -> {});
+                        e != null && !e[2].isEmpty() ? e[2] : seasons.containsKey(at[0]) ? "No summary on TMDB"
+                            : "TMDB isn't answering: try again in a minute.", null, v -> {});
                     ((TextView) r.getChildAt(1)).setMaxLines(20);
                     list.addView(r);
                 }

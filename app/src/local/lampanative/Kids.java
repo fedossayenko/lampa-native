@@ -343,9 +343,11 @@ final class Kids {
 
     // Kids' Play: in the first language that has a cached release, the one last played (prefer) or the biggest; each
     // language's first page (the biggest), then the rest. None cached in any: the smallest seeded one of the first language
-    // that has one (TorBox starts getting it); null: nothing.
+    // that has one (TorBox starts getting it); null: nothing. TorBox not answering (every row's cached unknown) and
+    // nothing found: an IOException (try again), not "nothing".
     static Found find(String langs, String prefer, Pages pages) throws IOException, JSONException {
         Found later = null;
+        boolean rows = false, checked = false;
         for (String lang : Sources.codes(langs)) {
             Sources.Source cold = null;
             int from = 0;
@@ -356,10 +358,13 @@ final class Kids {
                 for (Sources.Source x : p.streams()) { // biggest first
                     if (x.cached() == 0 && x.seeders() > 0 && Sources.plays(x)) cold = x;
                 }
+                rows |= !p.streams().isEmpty();
+                checked |= p.streams().stream().anyMatch(x -> x.cached() != -1);
                 from = p.next();
             } while (from > 0);
             if (later == null && cold != null) later = new Found(cold, lang);
         }
+        if (later == null && rows && !checked) throw new IOException("TorBox didn't answer the cache check");
         return later;
     }
 

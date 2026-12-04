@@ -85,7 +85,7 @@ final class Cub {
         return m != null && m.find() ? new int[] {Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2))} : null;
     }
 
-    /** Coming up's line: a series' next episode or a film from My list; date "" = later or no date yet; state: out,
+    /** Coming up's line: a series' next episode or a film from My list; date "" = no date yet; state: out,
      * waiting (aired, not in RU/UA yet), airs, film; a series' episode (0, 0: a film, or a /mine from before it). */
     record Coming(String date, Home.Card card, String what, String state, int season, int episode) {}
 
@@ -101,9 +101,18 @@ final class Cub {
     }
 
     // A Coming up date as its group's two lines: ["Today", "Mon 2 Nov"], ["Tomorrow", "Tue 3 Nov"], ["Thursday",
-    // "5 Nov"], ["Later", "no date yet"] ("": no date, or past four weeks).
+    // "5 Nov"], ["Later", "no date yet"] ("": no date).
     static String[] day(String date, LocalDate today) {
         return day(date(date), today);
+    }
+
+    // Coming up's group: day()'s within the four weeks it shows episodes for; a film's past them ["Later", "12 Mar"]
+    // (another year's: "3 Jan 2028").
+    static String[] comingDay(String date, LocalDate today) {
+        LocalDate d = date(date);
+        if (d == null || !d.isAfter(today.plusWeeks(4))) return day(d, today);
+        return new String[] {"Later", d.format(DateTimeFormatter.ofPattern(d.getYear() == today.getYear() ? "d MMM" : "d MMM yyyy",
+            Locale.ENGLISH))};
     }
 
     // The same for a date read already (Film.airs reads it once); null: no date yet.

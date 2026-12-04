@@ -122,6 +122,31 @@ class SourcesTest {
         assert Sources.tracks(many, "DE").equals("EN JP RU +3");
     }
 
+    // The worker's best: a cached one past the first page's rows (Arrival's at row 9) is ▶ Play's when none of the rows is.
+    void testBestPastTheFirstRows() throws Exception {
+        String cold = JSON.replace(", 1]],", ", 0]],");
+        assert Sources.best(Sources.parse(cold)) == null && Sources.parse(cold).best() == null : "an old worker: none";
+        Sources.Page p = Sources.parse(cold.replace("\"next\"", "\"best\": [\"bb\", 2, \"Arrival.mkv\", [\"1080p\"], \"9 GB\", 4, "
+            + "\"x\", [\"RU\"], 1, null, null], \"next\""));
+        assert Sources.best(p).hash().equals("bb") && Sources.best(p).fileIdx() == 2 && Sources.best(p).audio() == null : p;
+        Sources.Page first = Sources.parse(JSON.replace("\"next\"", "\"best\": [\"bb\", 2, \"A\", [], \"9 GB\", 4, \"x\", [], 1], \"next\""));
+        assert Sources.best(first).hash().startsWith("9c1c") : "a row's own first";
+    }
+
+    // TorBox not answering: every row's cached -1. Not "nothing cached".
+    void testUnchecked() throws Exception {
+        Sources.Source s = Sources.parse(JSON).streams().get(0);
+        Sources.Source unknown = new Sources.Source("u", 0, "", List.of(), "", 0, "", List.of(), -1, null, null);
+        assert Sources.unchecked(List.of(unknown, unknown)) && !Sources.unchecked(List.of(unknown, s));
+        assert !Sources.unchecked(List.of()) : "nothing listed: nothing to check";
+    }
+
+    void testFound() {
+        assert Sources.found(12).equals("12 found · biggest first, Disc and Cinema last") : Sources.found(12);
+        assert Sources.found(100).equals("100 found · biggest first, Disc and Cinema last");
+        assert Sources.found(340).equals("340 found · the biggest 100, Disc and Cinema last") : Sources.found(340);
+    }
+
     // Read audio (the worker's /audio, or a /streams row's 10th field): Dune: Part Two's remux and Wakanda Forever's
     // MP4 as the worker read them from TorBox (2026-11-09).
     static final String DUNE = """

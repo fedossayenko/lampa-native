@@ -116,6 +116,11 @@ class CubTest {
         assert java.util.Arrays.equals(Cub.day("2026-11-05", mon), new String[] {"Thursday", "5 Nov"});
         assert java.util.Arrays.equals(Cub.day("2026-11-13", mon), new String[] {"Friday", "13 Nov"});
         assert java.util.Arrays.equals(Cub.day("", mon), new String[] {"Later", "no date yet"});
+        // a film past the four weeks: Later, with its date (the worker sends it)
+        assert java.util.Arrays.equals(Cub.comingDay("2026-11-30", mon), new String[] {"Monday", "30 Nov"}) : "four weeks: a day";
+        assert java.util.Arrays.equals(Cub.comingDay("2026-12-01", mon), new String[] {"Later", "1 Dec"});
+        assert java.util.Arrays.equals(Cub.comingDay("2027-03-12", mon), new String[] {"Later", "12 Mar 2027"});
+        assert java.util.Arrays.equals(Cub.comingDay("", mon), new String[] {"Later", "no date yet"});
     }
 
     void testNews() {

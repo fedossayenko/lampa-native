@@ -1273,9 +1273,11 @@ async function introJobs(request, env) {
 
 // GET /streams/movie/<imdb id> or /streams/series/<imdb id>/<season>/<episode>[?lang=RU,UA][&from=6] -> lampa-native's
 // sources: {streams: [[hash, fileIdx, title, badges, size, seeders, tracker, languages, cached, audio, maxvol]], next, total,
-// languages: [[code, releases]]}. Torrentio's list (Cloudflare caches it: 3-8 ms from here), each torrent once,
-// only the asked audio languages (none = all), biggest first, whole discs last. TorBox's cache is checked for the first FIRST only
-// (5 rows fit on the stick's screen, measured; +1 half seen) so they come fast; the app asks from=FIRST for the rest.
+// languages: [[code, releases]][, best]}. Torrentio's list (Cloudflare caches it: 3-8 ms from here), each torrent once,
+// only the asked audio languages (none = all), biggest first, whole discs last; the first MAX of total. TorBox's cache is
+// checked for the first FIRST only (5 rows fit on the stick's screen, measured; +1 half seen) so they come fast; the app
+// asks from=FIRST for the rest. best (from=0, when none of the first FIRST is a cached one that plays): the biggest cached
+// one that plays among the rest, a row as theirs (one more TorBox check): ▶ Play's pick, and Kids', see it.
 // cached: 1 yes, 0 no, -1 unknown (no TORBOX_API_KEY secret, or TorBox down). audio: its tracks when read before
 // (GET /audio), else null. maxvol: its tracks as MaxVol has them (maxvolAudio), else null: both kept side by side to
 // compare which tells the truth.
@@ -1612,22 +1614,32 @@ async function sources(request, env, ctx, kind, imdb, season, episode) {
   for (const { row } of all) for (const code of row[7]) languages.set(code, (languages.get(code) || 0) + 1);
   const params = new URL(request.url).searchParams;
   const wanted = new Set((params.get('lang') || '').split(',').filter(Boolean));
-  const shown = all.filter(({ row }) => !wanted.size || row[7].some((code) => wanted.has(code)))
-    .sort((a, b) => a.disc - b.disc || b.bytes - a.bytes).slice(0, MAX); // stable: equal sizes keep Torrentio's order
+  const matched = all.filter(({ row }) => !wanted.size || row[7].some((code) => wanted.has(code)));
+  const shown = matched.sort((a, b) => a.disc - b.disc || b.bytes - a.bytes).slice(0, MAX); // stable: equal sizes keep Torrentio's order
   const from = Number(params.get('from')) || 0;
   const batch = shown.slice(from, from ? MAX : FIRST).map(({ row }) => row);
   const cached = await cachedOnTorBox(env, batch.map(([hash]) => hash));
   for (const row of batch) row.push(cached ? Number(cached.has(row[0])) : -1);
   for (const row of batch) row.push(audioOf.get(row[0]) ?? null, maxvol[row[0]] ?? null);
+  let best;
+  if (!from && cached && !batch.some((row, i) => row[8] === 1 && !shown[i].disc)) {
+    const rest = shown.slice(FIRST);
+    const more = await cachedOnTorBox(env, rest.map(({ row }) => row[0]));
+    const found = more && rest.find(({ row, disc }) => !disc && more.has(row[0])); // biggest first
+    if (found) best = [...found.row, 1, audioOf.get(found.row[0]) ?? null, maxvol[found.row[0]] ?? null];
+  }
   return new Response(JSON.stringify({
     streams: batch,
     next: !from && shown.length > FIRST ? FIRST : 0,
-    total: shown.length,
+    total: matched.length,
     languages: [...languages].sort((a, b) => b[1] - a[1]),
+    ...(best && { best }),
   }), {
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'max-age=600', // what TorBox has cached changes slowly
+      // a minute: the film page's preload is read at Watch, and a release TorBox got since (Play started its download)
+      // shows cached soon after. TorBox not answering (-1): not kept, the next ask checks again
+      'Cache-Control': cached ? 'max-age=60' : 'no-store',
       ...corsHeaders(request),
     },
   });
@@ -3277,11 +3289,10 @@ async function mine(request, env) {
     if (first && !going) continue;
     next[`tv_${id}`] = `S${n[0]} E${n[1]} · ${going ? leftText(p.duration - p.time) : 'up next'}`;
   }
-  // Coming up, [date, card, what, state, [season, episode] (a series')] by date, ""
-  // (later, or no date) last: the next episode of each series you follow for four weeks: a new one aired (out in your
-  // audio languages, state "out", or only in English so far, "waiting": dated today), or the next to air once you're caught
-  // up ("airs"); a new season's start wherever you are in it ("airs"); and My list's films not out
-  // yet ("film": in four weeks, else "").
+  // Coming up, [date, card, what, state, [season, episode] (a series')] by date: the next episode of each series you
+  // follow for four weeks: a new one aired (out in your audio languages, state "out", or only in English so far,
+  // "waiting": dated today), or the next to air once you're caught up ("airs"); a new season's start wherever you are in
+  // it ("airs"); and My list's films not out yet ("film": its date, past four weeks too; the app shows those as Later).
   const today = new Date().toISOString().slice(0, 10);
   const until = new Date(Date.now() + 28 * 86400e3).toISOString().slice(0, 10);
   // "S6 E3 · next after your E2", "Season 4 starts · you finished season 3"
@@ -3316,7 +3327,7 @@ async function mine(request, env) {
   for (const h of mylist) {
     const date = h.type === 'movie' ? h.card.release_date || '' : today;
     const card = date > today && !finished(h) && mine(h) && cardFor(h);
-    if (card) coming.push([date <= until ? date : '', card, "From My list · in cinemas first, here once it's out digitally", 'film']);
+    if (card) coming.push([date, card, "From My list · in cinemas first, here once it's out digitally", 'film']);
   }
   // the films of the people you follow, as My list's: each once, not one you graded or marked
   const films = new Set(coming.filter(([, c]) => c[1] === 'movie').map(([, c]) => c[0]));
@@ -3324,7 +3335,7 @@ async function mine(request, env) {
     for (const [date, card, how] of JSON.parse(f.coming || '[]')) {
       if (date <= today || films.has(card[0]) || !unseen('movie', card[0])) continue;
       films.add(card[0]);
-      coming.push([date <= until ? date : '', card, `${how === 'directs' ? `${f.name}'s new film` : `With ${f.name}`} · in `
+      coming.push([date, card, `${how === 'directs' ? `${f.name}'s new film` : `With ${f.name}`} · in `
         + "cinemas first, here once it's out digitally", 'film']);
     }
   }

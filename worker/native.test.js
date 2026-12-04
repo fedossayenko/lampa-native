@@ -395,11 +395,13 @@ test('sources: RU/UA asked → only those, biggest first; the first 6 with TorBo
   tmdbAnswers({ ...fifteen, '/v1/api/torrents/checkcached': { success: true, data: [{ hash: hash(4) }, { hash: hash(8) }] } });
   const res = await streams('movie/tt1?lang=RU,UA');
   assert.equal(res.status, 200);
-  assert.equal(res.headers.get('Cache-Control'), 'max-age=600');
+  assert.equal(res.headers.get('Cache-Control'), 'max-age=60'); // a download Play started shows cached soon
   const body = await res.json();
   assert.deepEqual(body.streams.map((r) => r[0]), ruUa.slice(0, 6).map(hash));
   assert.equal(body.next, 6); // the rest: from=6
   assert.equal(body.total, 12);
+  assert.equal(body.best, undefined, 'a cached one among the first 6: no best, no second check');
+  assert.equal(asked.filter((u) => u.includes('checkcached')).length, 1);
   // every language in the film's list, most releases first: the picker; no flags = English
   assert.deepEqual(body.languages, [['RU', 12], ['UA', 12], ['EN', 2], ['KR', 1]]);
   // [hash, fileIdx, title, badges, size, seeders, tracker, languages, cached: 1 yes / 0 no / -1 unknown, audio: null
@@ -421,6 +423,26 @@ test('the rest: from=6 brings the others and says there is no more', async () =>
   assert.equal(body.next, 0);
 });
 
+test('sources: none of the first 6 cached → best: the biggest cached one of the rest that plays, one more check', async () => {
+  // the rest by size: 7 (9 GB), 2 (7), 11, 0, 9, 5; TorBox has 2 and 0
+  tmdbAnswers({ ...fifteen, '/v1/api/torrents/checkcached': { success: true, data: [{ hash: hash(0) }, { hash: hash(2) }] } });
+  const body = await (await streams('movie/tt1?lang=RU,UA')).json();
+  assert.deepEqual(body.streams.map((r) => r[8]), [0, 0, 0, 0, 0, 0]);
+  assert.deepEqual(body.best, [hash(2), 0, 'Film.2.mkv', ['4K', 'DV', 'HDR'], '7 GB', 98, 'Rutracker', ['RU', 'UA'], 1, null, null]);
+  const checks = asked.filter((u) => u.includes('checkcached')).map((u) => new URL(u).searchParams.get('hash').split(','));
+  assert.deepEqual(checks, [ruUa.slice(0, 6).map(hash), ruUa.slice(6).map(hash)]);
+  tmdbAnswers({ ...fifteen, '/v1/api/torrents/checkcached': { success: true, data: [{ hash: hash(0) }] } });
+  assert.equal((await (await streams('movie/tt1?lang=RU,UA&from=6')).json()).best, undefined, 'the first page\'s only');
+});
+
+test('sources: total counts every match, not the first 100 listed', async () => {
+  tmdbAnswers({ '/stream/movie/tt1.json': { streams: Array.from({ length: 120 }, (_, i) => tio(i + 1, 1 + i)) },
+    '/v1/api/torrents/checkcached': { success: true, data: [] } });
+  const body = await (await streams('movie/tt1?lang=RU,UA')).json();
+  assert.equal(body.total, 120);
+  assert.equal((await (await streams('movie/tt1?lang=RU,UA&from=6')).json()).streams.length, 94);
+});
+
 test('languages: no lang = all of them; a language added to RU/UA brings its releases in', async () => {
   tmdbAnswers(fifteen);
   assert.equal((await (await streams('movie/tt1', env)).json()).total, 15);
@@ -439,7 +461,9 @@ test('series: Torrentio is asked for the one episode; no file name → the first
 
 test('sources without a TorBox key, or with TorBox down, still come: cached unknown (-1)', async () => {
   tmdbAnswers(fifteen); // checkcached answers 500
-  assert.deepEqual((await (await streams('movie/tt1')).json()).streams.map((r) => r[8]), Array(6).fill(-1));
+  const down = await streams('movie/tt1');
+  assert.equal(down.headers.get('Cache-Control'), 'no-store', 'not kept: the next ask checks TorBox again');
+  assert.deepEqual((await down.json()).streams.map((r) => r[8]), Array(6).fill(-1));
   tmdbAnswers(fifteen);
   const body = await (await streams('movie/tt1', env)).json();
   assert.deepEqual(body.streams.map((r) => r[8]), Array(6).fill(-1));
@@ -1529,8 +1553,9 @@ test('follow: a person\'s coming films (directed, or a lead) reach Coming up; ea
   assert.deepEqual(body.coming.map(([date, c, what, state]) => [date ? 'dated' : 'later', c[2], what.split(' · ')[0], state]), [
     ['dated', 'Dune: Part Three', "Denis Villeneuve's new film", 'film'], // once, by whoever comes first
     ['dated', 'The Drama', 'With Zendaya', 'film'],
-    ['later', 'A far one', "Denis Villeneuve's new film", 'film'], // past four weeks: Later
+    ['dated', 'A far one', "Denis Villeneuve's new film", 'film'], // past four weeks: its date too (the app's Later)
   ]);
+  assert.equal(body.coming[2][0], later(200));
   assert.equal(body.coming[2][1][4], '', 'no poster yet: "", never null (the stick would ask for "null")');
   cub(answers);
   assert.equal((await post('unfollow/505710')).status, 204);

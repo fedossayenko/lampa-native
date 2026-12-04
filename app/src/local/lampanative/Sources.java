@@ -34,8 +34,11 @@ final class Sources {
 
     record Language(String code, int releases) {}
 
-    /** next: ask from=next for the rest, 0 when there is no more. */
-    record Page(List<Source> streams, int next, int total, List<Language> languages) {}
+    /** next: ask from=next for the rest, 0 when there is no more. total: all that match, the list has the first LISTED.
+     *  best: the worker's pick past the first page's rows (a first page with no cached one that plays), else null. */
+    record Page(List<Source> streams, int next, int total, List<Language> languages, Source best) {}
+
+    static final int LISTED = 100; // the worker's MAX
 
     private Sources() {}
 
@@ -79,18 +82,20 @@ final class Sources {
         JSONObject o = new JSONObject(json);
         JSONArray rows = o.getJSONArray("streams"), langs = o.getJSONArray("languages");
         List<Source> streams = new ArrayList<>(rows.length());
-        for (int i = 0; i < rows.length(); i++) {
-            JSONArray r = rows.getJSONArray(i);
-            JSONArray audio = r.optJSONArray(9), maxvol = r.optJSONArray(10); // null: not read yet, not on MaxVol
-            streams.add(new Source(r.getString(0), r.getInt(1), r.getString(2), strings(r.getJSONArray(3)),
-                r.getString(4), r.getInt(5), r.getString(6), strings(r.getJSONArray(7)), r.getInt(8),
-                audio == null ? null : tracks(audio), maxvol == null ? null : tracks(maxvol)));
-        }
+        for (int i = 0; i < rows.length(); i++) streams.add(source(rows.getJSONArray(i)));
         List<Language> languages = new ArrayList<>(langs.length());
         for (int i = 0; i < langs.length(); i++) {
             languages.add(new Language(langs.getJSONArray(i).getString(0), langs.getJSONArray(i).getInt(1)));
         }
-        return new Page(streams, o.getInt("next"), o.getInt("total"), languages);
+        JSONArray best = o.optJSONArray("best"); // none: a cached one is among the rows, or none at all
+        return new Page(streams, o.getInt("next"), o.getInt("total"), languages, best == null ? null : source(best));
+    }
+
+    private static Source source(JSONArray r) throws JSONException {
+        JSONArray audio = r.optJSONArray(9), maxvol = r.optJSONArray(10); // null: not read yet, not on MaxVol
+        return new Source(r.getString(0), r.getInt(1), r.getString(2), strings(r.getJSONArray(3)),
+            r.getString(4), r.getInt(5), r.getString(6), strings(r.getJSONArray(7)), r.getInt(8),
+            audio == null ? null : tracks(audio), maxvol == null ? null : tracks(maxvol));
     }
 
     // The worker's [[lang, codec, channels, atmos, name], ...] (a /streams row's, or /audio's "tracks").
@@ -230,6 +235,24 @@ final class Sources {
     static Source best(List<Source> streams) {
         for (Source s : streams) if (s.cached() == 1 && plays(s)) return s;
         return null;
+    }
+
+    // The same for a first page: its rows', else the worker's pick among the rest (best), so a cached release past the
+    // first rows is found too.
+    static Source best(Page p) {
+        Source s = best(p.streams());
+        return s != null ? s : p.best();
+    }
+
+    // TorBox didn't answer the check (cached -1 on every row: down, or no key): "nothing cached" isn't known then.
+    static boolean unchecked(List<Source> streams) {
+        return !streams.isEmpty() && streams.stream().allMatch(s -> s.cached() == -1);
+    }
+
+    // The list's head after the title: "12 found · biggest first, Disc and Cinema last" (those don't play here);
+    // past LISTED, how many of them the list has.
+    static String found(int total) {
+        return total + " found · " + (total > LISTED ? "the biggest " + LISTED : "biggest first") + ", Disc and Cinema last";
     }
 
     // Continue's autoplay: the release remembered, unless it can't play (a master tried once isn't tried again).

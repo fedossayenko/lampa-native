@@ -92,8 +92,8 @@ final class FilmPage extends Main.Part {
             }
             Film f = shown.f();
             if (m.kids) m.kidsScreen.allowed.add(Timeline.card(c));
-            // A film's first sources into the disk cache while the page is read, so Watch shows them at
-            // once (a series waits for its episode). Before the page's photos and posters on the pool.
+            // A film's first sources into the disk cache while the page is read, so Watch shows them at once (the
+            // worker's max-age: a minute; a series waits for its episode). Before the page's photos and posters on the pool.
             if (c.type().equals("movie") && !f.imdb().isEmpty() && m.pageTop == sv
                 && !Sources.refusedLately(m.refusedAt, System.currentTimeMillis())) { // else a 502 for nothing
                 String url = Sources.url(f.imdb(), 0, 0, m.langs(), 0);
@@ -498,10 +498,12 @@ final class FilmPage extends Main.Part {
             } catch (Exception e) {
                 // read below, from the network
             }
-            return Sources.best(Sources.parse(new String(read(url), StandardCharsets.UTF_8)).streams());
-        }, got -> {
+            return Sources.parse(new String(read(url), StandardCharsets.UTF_8));
+        }, p -> {
+            Sources.Source got = Sources.best(p);
             best[0] = got;
-            plays.setText(got != null ? playsLine(got) : "Nothing cached in " + m.shownLangs() + ": ▶ Play lists the sources");
+            plays.setText(got != null ? playsLine(got) : Sources.unchecked(p.streams()) ? "TorBox isn't answering: ▶ Play lists the sources"
+                : "Nothing cached in " + m.shownLangs() + ": ▶ Play lists the sources");
         }, () -> { // ▶ Play opens the list
             best[0] = null;
             plays.setText("");
