@@ -187,6 +187,17 @@ class KidsTest {
         } catch (java.io.IOException e) {
             // KidsScreen: "Can't find it now. Try again."
         }
+        // the first page's best (the worker's pick past its rows): taken without asking for the next page
+        Sources.Page withBest = new Sources.Page(List.of(source("x", 0, 9)), 6, 20, List.of(), source("far", 1, 9));
+        Kids.Pages once = (lang, at) -> {
+            assert at == 0 : "no from=6";
+            return withBest;
+        };
+        assert Kids.find("RU", null, once).equals(new Kids.Found(source("far", 1, 9), "RU"));
+        assert Kids.find("RU", "far", once).source().hash().equals("far");
+        java.util.Map<String, Sources.Page> other = java.util.Map.of("RU0", withBest, "RU6", page(0, source("last", 1, 9)));
+        assert Kids.find("RU", "last", (lang, at) -> other.get(lang + at)).source().hash().equals("last")
+            : "another one played last: looked for on the next page";
     }
 
     private static Sources.Page page(int next, Sources.Source... s) {

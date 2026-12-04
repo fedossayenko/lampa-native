@@ -1277,13 +1277,13 @@ async function introJobs(request, env) {
 // GET /streams/movie/<imdb id> or /streams/series/<imdb id>/<season>/<episode>[?lang=RU,UA][&from=6] -> lampa-native's
 // sources: {streams: [[hash, fileIdx, title, badges, size, seeders, tracker, languages, cached, audio, maxvol]], next, total,
 // languages: [[code, releases]][, best]}. Torrentio's list (Cloudflare caches it: 3-8 ms from here), each torrent once,
-// only the asked audio languages (none = all), biggest first, whole discs last; the first MAX of total. TorBox's cache is
-// checked for the first FIRST only (5 rows fit on the stick's screen, measured; +1 half seen) so they come fast; the app
-// asks from=FIRST for the rest. best (from=0, when none of the first FIRST is a cached one that plays): the biggest cached
-// one that plays among the rest, a row as theirs (one more TorBox check): ▶ Play's pick, and Kids', see it.
+// only the asked audio languages (none = all), biggest first, whole discs last; the first MAX of total. The first FIRST
+// rows come first (5 fit on the stick's screen, measured; +1 half seen); the app asks from=FIRST for the rest. from=0 checks
+// TorBox's cache for all the rows in one call: best (when none of the first FIRST is a cached one that plays) is the
+// biggest cached one that plays among the rest, a row as theirs: ▶ Play's pick, and Kids', see it.
 // cached: 1 yes, 0 no, -1 unknown (no TORBOX_API_KEY secret, or TorBox down). audio: its tracks when read before
-// (GET /audio), else null. maxvol: its tracks as MaxVol has them (maxvolAudio), else null: both kept side by side to
-// compare which tells the truth.
+// (GET /audio), else null. maxvol: its tracks as MaxVol has them (maxvolAudio) when its own aren't read, else null (the
+// app shows the file's when it has them).
 // POST, the same path: Torrentio's answer in the body, from the stick. Torrentio answers here 429 at times
 // (Cloudflare's IPs are shared and rate-limited) while the stick's home IP gets it: the app then asks Torrentio
 // itself and posts that here (≤ 4 MB; the stick's X-Play-Token only: a list spends TorBox checks on any hashes).
@@ -1621,16 +1621,12 @@ async function sources(request, env, ctx, kind, imdb, season, episode) {
   const shown = matched.sort((a, b) => a.disc - b.disc || b.bytes - a.bytes).slice(0, MAX); // stable: equal sizes keep Torrentio's order
   const from = Number(params.get('from')) || 0;
   const batch = shown.slice(from, from ? MAX : FIRST).map(({ row }) => row);
-  const cached = await cachedOnTorBox(env, batch.map(([hash]) => hash));
-  for (const row of batch) row.push(cached ? Number(cached.has(row[0])) : -1);
-  for (const row of batch) row.push(audioOf.get(row[0]) ?? null, maxvol[row[0]] ?? null);
-  let best;
-  if (!from && cached && !batch.some((row, i) => row[8] === 1 && !shown[i].disc)) {
-    const rest = shown.slice(FIRST);
-    const more = await cachedOnTorBox(env, rest.map(({ row }) => row[0]));
-    const found = more && rest.find(({ row, disc }) => !disc && more.has(row[0])); // biggest first
-    if (found) best = [...found.row, 1, audioOf.get(found.row[0]) ?? null, maxvol[found.row[0]] ?? null];
-  }
+  const cached = await cachedOnTorBox(env, shown.slice(from).map(({ row }) => row[0])); // from=0: all, for best
+  const heard = (hash) => [audioOf.get(hash) ?? null, audioOf.get(hash)?.length ? null : maxvol[hash] ?? null];
+  for (const row of batch) row.push(cached ? Number(cached.has(row[0])) : -1, ...heard(row[0]));
+  const plays = ({ row, disc }) => !disc && cached?.has(row[0]);
+  const found = !from && !shown.slice(0, FIRST).some(plays) && shown.slice(FIRST).find(plays); // biggest first
+  const best = found && [...found.row, 1, ...heard(found.row[0])];
   return new Response(JSON.stringify({
     streams: batch,
     next: !from && shown.length > FIRST ? FIRST : 0,

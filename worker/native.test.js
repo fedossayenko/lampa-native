@@ -423,7 +423,7 @@ test('sources: RU/UA asked → only those, biggest first; the first 6 with TorBo
     null, null]);
   assert.deepEqual(body.streams.map((r) => r[8]), [1, 0, 1, 0, 0, 0]); // 60 GB (#4), 40.5, 33 (#8), … by size
   const check = new URL(asked.find((u) => u.includes('checkcached')));
-  assert.deepEqual(check.searchParams.get('hash').split(','), ruUa.slice(0, 6).map(hash));
+  assert.deepEqual(check.searchParams.get('hash').split(','), ruUa.map(hash)); // all of them, in one call (best)
   const i = asked.findIndex((u) => u.includes('checkcached'));
   assert.equal(headers[i].get('Authorization'), 'Bearer tb-test-key');
   assert.ok(!asked[i].includes('tb-test-key')); // the key never goes into a URL
@@ -443,7 +443,7 @@ test('sources: none of the first 6 cached → best: the biggest cached one of th
   assert.deepEqual(body.streams.map((r) => r[8]), [0, 0, 0, 0, 0, 0]);
   assert.deepEqual(body.best, [hash(2), 0, 'Film.2.mkv', ['4K', 'DV', 'HDR'], '7 GB', 98, 'Rutracker', ['RU', 'UA'], 1, null, null]);
   const checks = asked.filter((u) => u.includes('checkcached')).map((u) => new URL(u).searchParams.get('hash').split(','));
-  assert.deepEqual(checks, [ruUa.slice(0, 6).map(hash), ruUa.slice(6).map(hash)]);
+  assert.deepEqual(checks, [ruUa.map(hash)], 'one TorBox call');
   tmdbAnswers({ ...fifteen, '/v1/api/torrents/checkcached': { success: true, data: [{ hash: hash(0) }] } });
   assert.equal((await (await streams('movie/tt1?lang=RU,UA&from=6')).json()).best, undefined, 'the first page\'s only');
 });
@@ -2551,7 +2551,7 @@ test('sources: a row\'s languages are its audio when known; Torrentio\'s 🇧�
   assert.deepEqual((await (await streams('movie/tt1?lang=RU', e)).json()).streams.map((r) => r[0]), [hash(1)]);
 });
 
-test('sources: MaxVol\'s tracks of its releases (row[10]) beside the read ones; asked once a day; MaxVol down: null', async () => {
+test('sources: MaxVol\'s tracks of its releases (row[10]) when not read; asked once a day; MaxVol down: null', async () => {
   const e = { ...streamsEnv, DB: d1() };
   e.SELF = { fetch: (url, init) => worker.fetch(new Request(url, init), e) }; // its own call (GET /maxvol)
   assert.equal((await e.SELF.fetch('https://self/maxvol/tt1')).status, 403); // the stick's token only
@@ -2578,6 +2578,14 @@ test('sources: MaxVol\'s tracks of its releases (row[10]) beside the read ones; 
   const again = await (await streams('movie/tt1?lang=RU,UA', e)).json();
   assert.equal(again.streams.find((r) => r[0] === hash(4))[10].length, 6); // D1's
   assert.ok(!asked.some((u) => u.includes('maxvol'))); // (find/ is still asked: zamunda.life's search wants the title)
+  // its own tracks read: MaxVol's not sent (the app shows the file's); read as none ([]): MaxVol's still
+  e.DB.raw.prepare('INSERT INTO audio (hash, tracks, t) VALUES (?, ?, ?)').run(hash(4), '[["RU","DD",6,0,""]]', Date.now());
+  tmdbAnswers({ ...fifteen, '/v1/api/torrents/checkcached': { success: true, data: [] } });
+  const read = (await (await streams('movie/tt1?lang=RU,UA', e)).json()).streams.find((r) => r[0] === hash(4));
+  assert.deepEqual([read[9], read[10]], [[['RU', 'DD', 6, 0, '']], null]);
+  e.DB.raw.prepare('UPDATE audio SET tracks = ? WHERE hash = ?').run('[]', hash(4));
+  tmdbAnswers({ ...fifteen, '/v1/api/torrents/checkcached': { success: true, data: [] } });
+  assert.equal((await (await streams('movie/tt1?lang=RU,UA', e)).json()).streams.find((r) => r[0] === hash(4))[10].length, 6);
   e.DB.raw.prepare('DELETE FROM maxvol').run();
   tmdbAnswers({ ...fifteen, '/v1/api/torrents/checkcached': { success: true, data: [] } });
   const down = await (await streams('movie/tt1?lang=RU,UA', e)).json();

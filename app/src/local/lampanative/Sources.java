@@ -15,7 +15,7 @@ final class Sources {
     static final int VISION = 0xff6a1b9a, HDR = 0xffa86400, REMUX = 0xff2e7d32, AUDIO = 0xff1565c0, PLAIN = 0xff455a64;
 
     /** cached: 1 TorBox has it (plays at once), 0 it doesn't, -1 unknown. audio: its tracks read from its file, null =
-     *  not read yet; maxvol: as MaxVol lists them (its ffprobe), null = not there. */
+     *  not read yet; maxvol: as MaxVol lists them (its ffprobe), null = not there, or its own tracks are read. */
     record Source(String hash, int fileIdx, String title, List<String> badges, String size, int seeders, String tracker,
                   List<String> languages, int cached, List<Track> audio, List<Track> maxvol) {
         Source withAudio(List<Track> tracks) {

@@ -355,11 +355,13 @@ final class Kids {
                 Sources.Page p = pages.page(lang, from);
                 Sources.Source s = pick(p.streams(), prefer);
                 if (s != null) return new Found(s, lang);
+                Sources.Source b = p.best(); // the worker's pick past the first rows: no next page asked for it
+                if (b != null && (prefer == null || prefer.equals(b.hash()))) return new Found(b, lang);
                 for (Sources.Source x : p.streams()) { // biggest first
                     if (x.cached() == 0 && x.seeders() > 0 && Sources.plays(x)) cold = x;
                 }
                 rows |= !p.streams().isEmpty();
-                checked |= p.streams().stream().anyMatch(x -> x.cached() != -1);
+                checked |= !p.streams().isEmpty() && !Sources.unchecked(p.streams());
                 from = p.next();
             } while (from > 0);
             if (later == null && cold != null) later = new Found(cold, lang);

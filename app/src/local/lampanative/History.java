@@ -90,24 +90,30 @@ final class History extends Main.Part {
             String[] d = Cub.played(LocalDateTime.ofInstant(Instant.ofEpochMilli(p.t()), zone), today);
             boolean starts = !d[0].equals(at[0]);
             at[0] = d[0];
-            LinearLayout group = new LinearLayout(m);
-            TextView name = m.ux.text(starts ? d[0] : "", 18, Color.WHITE);
-            name.setTypeface(m.medium);
-            name.setPadding(0, m.dp(10), 0, 0);
-            group.addView(name, m.dp(120), -2);
             SpannableStringBuilder end = new SpannableStringBuilder(d[1]);
             end.setSpan(new Ui.Tint(0xff9a9a9a, 0xff4a4a4a), 0, end.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             LinearLayout r = m.ux.row(p.card().name(), historyLine(p), end, v -> m.filmPage.showFilm(p.card(), null));
             r.setTag(p); // ≡ on it: historySheet
             r.setPadding(m.dp(18), m.dp(8), m.dp(18), m.dp(8));
-            LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, -2, 1);
-            right.setMarginStart(m.dp(20));
-            right.bottomMargin = m.dp(4);
-            group.addView(r, right);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-            if (starts) lp.topMargin = m.dp(14);
-            group.setLayoutParams(lp);
             rows.add(r);
+            LinearLayout.LayoutParams right = (LinearLayout.LayoutParams) r.getLayoutParams();
+            right.bottomMargin = m.dp(4);
+            if (!starts) { // under the day's first: in its column, no name beside it
+                right.setMarginStart(m.dp(140));
+                return r;
+            }
+            right.width = 0;
+            right.weight = 1;
+            right.setMarginStart(m.dp(20));
+            LinearLayout group = new LinearLayout(m);
+            TextView name = m.ux.text(d[0], 18, Color.WHITE);
+            name.setTypeface(m.medium);
+            name.setPadding(0, m.dp(10), 0, 0);
+            group.addView(name, m.dp(120), -2);
+            group.addView(r);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.topMargin = m.dp(14);
+            group.setLayoutParams(lp);
             return group;
         }, Math.max(10, focus + 3));
         rows.get(Math.min(focus, rows.size() - 1)).requestFocus();

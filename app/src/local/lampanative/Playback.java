@@ -136,7 +136,8 @@ final class Playback extends Main.Part {
     }
 
     // While a link comes (m.asking: ~1 s, up to ~40 s when TorBox is slow) its toast stays up, shown again before it
-    // goes; the answer takes it away (answered()), so what that says shows at once.
+    // goes; the answer takes it away (answered()), so what that says shows at once. Not over other apps: onStop ends it
+    // (hide()), and it is never shown again while stopped.
     private Toast waiting;
     private final Runnable again = this::showAgain;
 
@@ -147,7 +148,7 @@ final class Playback extends Main.Part {
     }
 
     private void showAgain() {
-        if (waiting == null) return;
+        if (waiting == null || m.stopped) return;
         waiting.show(); // the same toast again: Android keeps the one on screen up
         m.ui.removeCallbacks(again);
         m.ui.postDelayed(again, 3000);
@@ -156,6 +157,11 @@ final class Playback extends Main.Part {
     // The link's answer (or none): asking ends, the waiting toast with it.
     void answered() {
         m.asking = false;
+        hide();
+    }
+
+    // The waiting toast gone (the answer, or the app left: asking goes on until the answer)
+    void hide() {
         m.ui.removeCallbacks(again);
         if (waiting != null) waiting.cancel();
         waiting = null;

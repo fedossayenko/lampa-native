@@ -347,6 +347,7 @@ public class Main extends Activity {
         recording = false;
         if (kids) closeOverlay(); // a Grown-up sheet left open with its PIN in
         settingsScreen.showMeter(false); // back at onStart: no sampling behind DDD
+        playback.hide(); // "Getting the link…" not over the launcher or another app
         Net.stopSpeed(); // nor a speed test's downloads (it shows no result)
         for (ImageView p : posters) p.setImageDrawable(empty);
         for (ImageView p : pictures) p.setImageDrawable(empty);
@@ -405,18 +406,21 @@ public class Main extends Activity {
     }
 
     boolean mineAsking; // a /mine under way
-    Runnable mineWait; // Coming up open with no /mine shown yet: drawn again when the one asked comes or fails
+    static final String COMING = "coming", NO_MINE = "no mine"; // Coming up's level; its note while no /mine is shown
 
     // A fresh /mine (the worker reads CUB: ~0.5-1 s), drawn when it differs and kept on the stick for the next start.
     void loadMine() {
         Cub.Account a = account();
         if (a == null) return;
         mineAsking = true;
-        Runnable done = () -> {
+        Runnable done = () -> { // Coming up open and waiting for it: drawn again (no callback kept: no views held)
             mineAsking = false;
-            Runnable wait = mineWait;
-            mineWait = null;
-            if (wait != null) wait.run();
+            List<View> open = new ArrayList<>(); // the top page and those under it (alive()'s)
+            if (pageTop != null) open.add(pageTop);
+            for (Level l : levels) open.add(l.view());
+            for (View v : open) {
+                if (COMING.equals(v.getTag()) && v.findViewWithTag(NO_MINE) != null) fillComing((LinearLayout) ((ScrollView) v).getChildAt(0));
+            }
         };
         load(null, "mine", () -> {
             // lang: Coming up's "out" is out in these audio languages (the app English, the audio Russian)
@@ -878,7 +882,9 @@ public class Main extends Activity {
     // yet, four weeks ahead, by day (/mine's, drawn as it last came). OK opens one.
     void openComing(View from) {
         openPage(from);
-        fillComing(tabPage("Coming up"));
+        LinearLayout list = tabPage("Coming up");
+        Ui.levelOf(list).setTag(COMING);
+        fillComing(list);
     }
 
     // Coming up under the tab bar; again when a /mine that hadn't come yet does (none kept on the stick, and the first
@@ -887,10 +893,8 @@ public class Main extends Activity {
         list.removeViews(1, list.getChildCount() - 1); // the tab bar stays
         if (account() != null && mineShown.isEmpty()) {
             TextView note = ux.text("Loading…", 16, 0xff9a9a9a);
+            note.setTag(NO_MINE); // loadMine draws the page again when it ends
             list.addView(note);
-            mineWait = () -> {
-                if (alive(Ui.levelOf(list))) fillComing(list);
-            };
             if (!mineAsking) ux.retry(note, "Can't load Coming up. Press OK to try again.", this::loadMine);
             return;
         }
@@ -993,14 +997,18 @@ public class Main extends Activity {
         Film[] film = new Film[1];
         Sources.Source[] best = new Sources.Source[1];
         TextView playLine = null, sourcesLine = null;
+        // a row that needs the film's details: until they come (or when they failed), the page, which asks itself
+        java.util.function.UnaryOperator<View.OnClickListener> loaded = act -> v -> {
+            if (film[0] != null) {
+                act.onClick(v);
+                return;
+            }
+            closeOverlay();
+            filmPage.openFilm(c, card, null);
+        };
         if (series) {
             String next = cub.next().get(key);
-            list.addView(ux.sheetRow("▶  Episodes", next, null, v -> {
-                if (film[0] == null) { // its details not come (or failed): the page, which asks itself
-                    closeOverlay();
-                    filmPage.openFilm(c, card, null);
-                    return;
-                }
+            list.addView(ux.sheetRow("▶  Episodes", next, null, loaded.apply(v -> {
                 if (!film[0].watchable(true)) { // no season to open: Episodes shows the first
                     Toast.makeText(this, "No episodes out yet.", Toast.LENGTH_SHORT).show();
                     return;
@@ -1009,28 +1017,22 @@ public class Main extends Activity {
                 openPage(card);
                 filmPage.loadMarks(film[0]);
                 new Episodes(this, film[0], c, Cub.episode(next)).show();
-            }));
+            })));
         } else {
-            LinearLayout play = ux.sheetRow("▶  Play", picks() ? "Finding a source…" : "The sources list", null, v -> {
+            LinearLayout play = ux.sheetRow("▶  Play", picks() ? "Finding a source…" : "The sources list", null, loaded.apply(v -> {
                 closeOverlay();
-                if (film[0] == null) { // its details not come (or failed): the page, which asks itself
-                    filmPage.openFilm(c, card, null);
-                } else if (best[0] != null) {
+                if (best[0] != null) {
                     playback.play(film[0], c, 0, 0, best[0].hash(), best[0].fileIdx(), best[0].title(), null);
                 } else {
                     openPage(card);
                     sourcesScreen.showSources(film[0], c, 0, 0, null, false);
                 }
-            });
-            LinearLayout sources = ux.sheetRow("Sources", shownLangs(), null, v -> {
+            }));
+            LinearLayout sources = ux.sheetRow("Sources", shownLangs(), null, loaded.apply(v -> {
                 closeOverlay();
-                if (film[0] == null) {
-                    filmPage.openFilm(c, card, null);
-                    return;
-                }
                 openPage(card);
                 sourcesScreen.showSources(film[0], c, 0, 0, null, false);
-            });
+            }));
             list.addView(play);
             list.addView(sources);
             playLine = (TextView) play.getChildAt(1);

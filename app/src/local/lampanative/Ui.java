@@ -203,13 +203,13 @@ final class Ui {
     }
 
     // An error that OK tries again from (Home's way): t says it and takes focus; OK shows "Loading…" there and runs
-    // again, whose answer replaces t (or brings the error back).
+    // again, whose answer replaces t (or brings the error back). t keeps focus meanwhile (made unfocusable, focus would
+    // jump to the page's first view and scroll it); a second OK does nothing.
     void retry(TextView t, String error, Runnable again) {
         t.setText(error);
         t.setFocusable(true);
         t.setOnClickListener(v -> {
-            t.setFocusable(false);
-            t.setOnClickListener(null);
+            t.setOnClickListener(w -> { });
             t.setText("Loading…");
             again.run();
         });
