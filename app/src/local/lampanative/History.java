@@ -15,6 +15,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 import java.util.TimeZone;
 import org.json.JSONArray;
@@ -78,36 +79,37 @@ final class History extends Main.Part {
         list.removeView(note);
         LocalDate today = LocalDate.now();
         ZoneId zone = ZoneId.systemDefault();
-        LinearLayout day = null;
-        String at = null;
+        Iterator<Cub.Played> left = items.iterator();
+        String[] at = {null};
         List<View> rows = new ArrayList<>();
-        for (Cub.Played p : items) {
+        // built as focus nears the end (addRows: up to 100 at once held the UI thread), each row beside its day's name
+        // when it starts the day (Coming up's layout)
+        m.ux.addRows(list, () -> {
+            if (!left.hasNext()) return null;
+            Cub.Played p = left.next();
             String[] d = Cub.played(LocalDateTime.ofInstant(Instant.ofEpochMilli(p.t()), zone), today);
-            if (!d[0].equals(at)) { // a group: its name on the left, its rows on the right (Coming up's layout)
-                at = d[0];
-                LinearLayout group = new LinearLayout(m);
-                TextView name = m.ux.text(d[0], 18, Color.WHITE);
-                name.setTypeface(m.medium);
-                name.setPadding(0, m.dp(10), 0, 0);
-                group.addView(name, m.dp(120), -2);
-                day = new LinearLayout(m);
-                day.setOrientation(LinearLayout.VERTICAL);
-                LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, -2, 1);
-                right.setMarginStart(m.dp(20));
-                group.addView(day, right);
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-                lp.topMargin = m.dp(14);
-                list.addView(group, lp);
-            }
+            boolean starts = !d[0].equals(at[0]);
+            at[0] = d[0];
+            LinearLayout group = new LinearLayout(m);
+            TextView name = m.ux.text(starts ? d[0] : "", 18, Color.WHITE);
+            name.setTypeface(m.medium);
+            name.setPadding(0, m.dp(10), 0, 0);
+            group.addView(name, m.dp(120), -2);
             SpannableStringBuilder end = new SpannableStringBuilder(d[1]);
             end.setSpan(new Ui.Tint(0xff9a9a9a, 0xff4a4a4a), 0, end.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             LinearLayout r = m.ux.row(p.card().name(), historyLine(p), end, v -> m.filmPage.showFilm(p.card(), null));
             r.setTag(p); // ≡ on it: historySheet
             r.setPadding(m.dp(18), m.dp(8), m.dp(18), m.dp(8));
-            ((LinearLayout.LayoutParams) r.getLayoutParams()).bottomMargin = m.dp(4);
-            day.addView(r);
+            LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, -2, 1);
+            right.setMarginStart(m.dp(20));
+            right.bottomMargin = m.dp(4);
+            group.addView(r, right);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            if (starts) lp.topMargin = m.dp(14);
+            group.setLayoutParams(lp);
             rows.add(r);
-        }
+            return group;
+        }, Math.max(10, focus + 3));
         rows.get(Math.min(focus, rows.size() - 1)).requestFocus();
     }
 

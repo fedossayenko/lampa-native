@@ -191,10 +191,12 @@ final class Ui {
         for (int i = 0; i < count; i++) {
             View r = next.get();
             if (r == null) return;
-            View.OnFocusChangeListener own = r.getOnFocusChangeListener(); // the row's own (a genre's: scroll)
-            r.setOnFocusChangeListener((v, focused) -> {
+            // what takes focus: r, or the row in it (its last child: History's, beside its day's name)
+            View row = r.isFocusable() || !(r instanceof ViewGroup g) ? r : g.getChildAt(g.getChildCount() - 1);
+            View.OnFocusChangeListener own = row.getOnFocusChangeListener(); // the row's own (a genre's: scroll)
+            row.setOnFocusChangeListener((v, focused) -> {
                 if (own != null) own.onFocusChange(v, focused);
-                if (focused && list.indexOfChild(v) >= list.getChildCount() - 3) addRows(list, next, 5);
+                if (focused && list.indexOfChild(r) >= list.getChildCount() - 3) addRows(list, next, 5);
             });
             list.addView(r);
         }
