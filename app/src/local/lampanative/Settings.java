@@ -18,11 +18,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 import java.util.function.Consumer;
 import org.json.JSONObject;
 
@@ -169,7 +166,7 @@ final class Settings extends Main.Part {
             });
         setting(list, help, "Audio languages", m.shownLangs().replace("all languages", "All"), "Sources in these "
             + "languages first. OK picks them.", v -> {
-                showLanguages(uncounted(m.langs()), null); // no source list here
+                showLanguages(Sources.uncounted(m.langs()), null); // no source list here
                 if (sheet) m.overlayBack = () -> showSettings("Audio languages");
             });
         setting(list, help, "Country", Home.countryName(m.country()), "Home's rows of what this country watches "
@@ -312,18 +309,9 @@ final class Settings extends Main.Part {
         }
     }
 
-    // The languages to pick from without a source list's counts: the app's default ones and those chosen.
-    static List<Sources.Language> uncounted(String langs) {
-        Set<String> codes = new LinkedHashSet<>(List.of("RU", "UA", "EN"));
-        codes.addAll(Sources.codes(langs));
-        List<Sources.Language> all = new ArrayList<>();
-        for (String code : codes) all.add(new Sources.Language(code, -1));
-        return all;
-    }
-
     // A side sheet: OK on a language adds or removes it, All languages takes them all. Saved for next time; when it
     // closes with the choice changed, reload runs (the source list asks again; null from Settings). releases < 0: not
-    // counted (uncounted()).
+    // counted (Sources.uncounted).
     void showLanguages(List<Sources.Language> all, Runnable reload) {
         String before = m.langs();
         LinearLayout list = m.ux.sheet("Audio languages", "OK adds or removes one.", () -> {

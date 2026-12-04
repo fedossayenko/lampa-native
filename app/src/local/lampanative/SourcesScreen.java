@@ -13,6 +13,8 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Future;
 import java.util.function.Supplier;
 import org.json.JSONException;
@@ -29,6 +31,23 @@ final class SourcesScreen extends Main.Part {
     }
 
     volatile String addon; // its address (the worker's /addon), asked the first time it refuses
+
+    // Titles (imdb) whose Play got TorBox's 202 (it started downloading it) → when. Their source lists are read past the
+    // HTTP cache (the worker's max-age is 10 minutes) for a while, so the download, once done, shows ⚡ Cached.
+    final Map<String, Long> downloading = new ConcurrentHashMap<>();
+
+    void downloading(String imdb) {
+        downloading.put(imdb, System.currentTimeMillis());
+    }
+
+    boolean fresh(String imdb) {
+        return Sources.fresh(downloading.get(imdb), System.currentTimeMillis());
+    }
+
+    // A /streams page off the UI thread: from the HTTP cache, or past it while its title downloads (fresh()).
+    byte[] streams(String imdb, int season, int episode, String langs, int from) throws IOException {
+        return read(Sources.url(imdb, season, episode, langs, from), fresh(imdb) ? "no-cache" : null);
+    }
 
     // TorBox sources, biggest first, in the chosen audio languages: the first 6 (5 rows fit on the screen), then the
     // rest is asked for at once and built as focus nears it (addRows).
@@ -74,7 +93,7 @@ final class SourcesScreen extends Main.Part {
         SourceList req = new SourceList(f, c, season, episode, title, m.langs(), list, status, sub, audio,
             new ArrayDeque<>(), t, prefer, autoplay, new int[] {AUDIO_READS});
         Ui.levelOf(list).setTag(req); // onSaveInstanceState: the list to open again after process death
-        audio.setOnClickListener(v -> languages(req, Settings.uncounted(m.langs()))); // the list's counts once it comes
+        audio.setOnClickListener(v -> languages(req, Sources.uncounted(m.langs()))); // the list's counts once it comes
         loadSources(req, 0, before);
     }
 
@@ -93,7 +112,7 @@ final class SourcesScreen extends Main.Part {
     Sources.Page page(String imdb, int season, int episode, String langs, int from) throws IOException, JSONException {
         if (!Sources.refusedLately(m.refusedAt, System.currentTimeMillis())) {
             try {
-                return Sources.parse(new String(read(Sources.url(imdb, season, episode, langs, from)), StandardCharsets.UTF_8));
+                return Sources.parse(new String(streams(imdb, season, episode, langs, from), StandardCharsets.UTF_8));
             } catch (Status e) {
                 if (!Sources.fallsBack(e.code)) throw e;
                 Log.w(Main.TAG, "sources: the addon refused the worker (429), asked from here for 10 minutes");

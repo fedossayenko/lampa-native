@@ -4,7 +4,9 @@ import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -59,6 +61,12 @@ final class Sources {
     // The worker's 502 is Torrentio refusing it (TorBox failing only marks rows unknown): the stick asks Torrentio.
     static boolean fallsBack(int code) {
         return code == 502;
+    }
+
+    // A title whose Play got TorBox's 202 (startedAt; null: none) in the last 10 minutes (the worker's max-age): its
+    // source list is read past the HTTP cache, so a finished download shows cached.
+    static boolean fresh(Long startedAt, long now) {
+        return startedAt != null && now - startedAt < 600_000;
     }
 
     // The streams addon refused the worker (its 502) in the last 10 minutes: the stick asks it itself, every page.
@@ -317,6 +325,15 @@ final class Sources {
         if (picked.contains("RU")) audio.add("ru");
         if (picked.contains("UA")) audio.add("uk");
         return String.join(",", audio);
+    }
+
+    // The languages to pick from without a source list's counts (releases -1): the app's default ones, then those chosen.
+    static List<Language> uncounted(String langs) {
+        Set<String> codes = new LinkedHashSet<>(List.of("RU", "UA", "EN"));
+        codes.addAll(codes(langs));
+        List<Language> all = new ArrayList<>();
+        for (String code : codes) all.add(new Language(code, -1));
+        return all;
     }
 
     static List<String> codes(String langs) {

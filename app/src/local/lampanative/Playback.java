@@ -11,8 +11,13 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
+import android.graphics.Color;
 import android.util.Log;
+import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 import java.io.FileNotFoundException;
 import java.nio.charset.StandardCharsets;
@@ -41,10 +46,7 @@ final class Playback extends Main.Part {
     // level: the source list (or the film page, Continue) it was asked from: gone meanwhile, no DDD.
     void play(Film f, Home.Card c, int season, int episode, String hash, int fileIdx, String name,
                       View level) {
-        if (m.asking) { // a second OK while the link comes: one DDD, one playback
-            busy();
-            return;
-        }
+        if (busyIfAsking()) return; // a second OK while the link comes: one DDD, one playback
         if (m.kids && !m.kidsScreen.mayPlay(c)) return; // Continue's too: checked, and time left today
         m.asking = true;
         String key = Timeline.key(f, season, episode);
@@ -122,6 +124,7 @@ final class Playback extends Main.Part {
                     return;
                 }
                 message = l.message();
+                if (a.code() == 202) m.sourcesScreen.downloading(f.imdb()); // its list: past the HTTP cache a while
                 Log.w(Main.TAG, "play " + hash + ": HTTP " + a.code() + " " + message); // the code: here, not on screen
             } catch (Exception e) {
                 Log.w(Main.TAG, "play " + hash, e);
@@ -135,41 +138,35 @@ final class Playback extends Main.Part {
         });
     }
 
-    // While a link comes (m.asking: ~1 s, up to ~40 s when TorBox is slow) its toast stays up, shown again before it
-    // goes; the answer takes it away (answered()), so what that says shows at once. Not over other apps: onStop ends it
-    // (hide()), and it is never shown again while stopped.
-    private Toast waiting;
-    private final Runnable again = this::showAgain;
+    // While a link comes (m.asking: ~1 s, up to ~40 s when TorBox is slow): a line at the foot of the screen, on the
+    // window's decor as the stats meter (over Home, pages and sheets alike); the answer hides it (answered()), so what
+    // that says shows at once. In the app's own window: never over another app, no timer.
+    private TextView waiting;
 
     void waiting(String text) {
-        if (waiting != null) waiting.cancel();
-        waiting = Toast.makeText(m, text, Toast.LENGTH_LONG);
-        showAgain();
+        if (waiting == null) {
+            waiting = m.ux.text("", 18, Color.WHITE);
+            waiting.setBackground(m.ux.shape(m.pill, 0xe6202020, 0x26ffffff));
+            waiting.setPadding(m.dp(24), m.dp(10), m.dp(24), m.dp(10));
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            lp.bottomMargin = m.dp(40);
+            ((ViewGroup) m.getWindow().getDecorView()).addView(waiting, lp);
+        }
+        waiting.setText(text);
+        waiting.setVisibility(View.VISIBLE);
     }
 
-    private void showAgain() {
-        if (waiting == null || m.stopped) return;
-        waiting.show(); // the same toast again: Android keeps the one on screen up
-        m.ui.removeCallbacks(again);
-        m.ui.postDelayed(again, 3000);
-    }
-
-    // The link's answer (or none): asking ends, the waiting toast with it.
+    // The link's answer (or none): asking ends, its line goes.
     void answered() {
         m.asking = false;
-        hide();
+        if (waiting != null) waiting.setVisibility(View.GONE);
     }
 
-    // The waiting toast gone (the answer, or the app left: asking goes on until the answer)
-    void hide() {
-        m.ui.removeCallbacks(again);
-        if (waiting != null) waiting.cancel();
-        waiting = null;
-    }
-
-    // OK, ≡ or the voice button while a link comes: told, not dropped without a word.
-    void busy() {
-        waiting("Still getting the link…");
+    // OK, ≡ or the voice button while a link comes: told, not dropped without a word. False: none comes.
+    boolean busyIfAsking() {
+        if (!m.asking) return false;
+        Toast.makeText(m, "Still getting the link…", Toast.LENGTH_SHORT).show();
+        return true;
     }
 
     // titles: the playlist's (an episode and the ones after it in its torrent): DDD goes on to the next by itself.

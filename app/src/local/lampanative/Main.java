@@ -347,7 +347,6 @@ public class Main extends Activity {
         recording = false;
         if (kids) closeOverlay(); // a Grown-up sheet left open with its PIN in
         settingsScreen.showMeter(false); // back at onStart: no sampling behind DDD
-        playback.hide(); // "Getting the link…" not over the launcher or another app
         Net.stopSpeed(); // nor a speed test's downloads (it shows no result)
         for (ImageView p : posters) p.setImageDrawable(empty);
         for (ImageView p : pictures) p.setImageDrawable(empty);
@@ -405,22 +404,18 @@ public class Main extends Activity {
         loadMine();
     }
 
-    boolean mineAsking; // a /mine under way
+    int mineAsking; // the /mine asks under way (several at once: onStart's, a mark's, a follow's…)
     static final String COMING = "coming", NO_MINE = "no mine"; // Coming up's level; its note while no /mine is shown
 
     // A fresh /mine (the worker reads CUB: ~0.5-1 s), drawn when it differs and kept on the stick for the next start.
     void loadMine() {
         Cub.Account a = account();
         if (a == null) return;
-        mineAsking = true;
+        mineAsking++;
         Runnable done = () -> { // Coming up open and waiting for it: drawn again (no callback kept: no views held)
-            mineAsking = false;
-            List<View> open = new ArrayList<>(); // the top page and those under it (alive()'s)
-            if (pageTop != null) open.add(pageTop);
-            for (Level l : levels) open.add(l.view());
-            for (View v : open) {
-                if (COMING.equals(v.getTag()) && v.findViewWithTag(NO_MINE) != null) fillComing((LinearLayout) ((ScrollView) v).getChildAt(0));
-            }
+            mineAsking--;
+            if (pageTop != null) comingAgain(pageTop);
+            for (Level l : levels) comingAgain(l.view());
         };
         load(null, "mine", () -> {
             // lang: Coming up's "out" is out in these audio languages (the app English, the audio Russian)
@@ -887,6 +882,13 @@ public class Main extends Activity {
         fillComing(list);
     }
 
+    // A level that is Coming up showing its no-/mine note: drawn again.
+    void comingAgain(View level) {
+        if (COMING.equals(level.getTag()) && level.findViewWithTag(NO_MINE) != null) {
+            fillComing((LinearLayout) ((ScrollView) level).getChildAt(0));
+        }
+    }
+
     // Coming up under the tab bar; again when a /mine that hadn't come yet does (none kept on the stick, and the first
     // ask still under way or failed: not "nothing new").
     void fillComing(LinearLayout list) {
@@ -895,7 +897,7 @@ public class Main extends Activity {
             TextView note = ux.text("Loading…", 16, 0xff9a9a9a);
             note.setTag(NO_MINE); // loadMine draws the page again when it ends
             list.addView(note);
-            if (!mineAsking) ux.retry(note, "Can't load Coming up. Press OK to try again.", this::loadMine);
+            if (mineAsking == 0) ux.retry(note, "Can't load Coming up. Press OK to try again.", this::loadMine);
             return;
         }
         String audio = audioNames();
@@ -957,8 +959,8 @@ public class Main extends Activity {
         load(null, "coming " + x.card().id(), () -> {
             Film film = Film.parse(new String(read(Film.url(x.card())), StandardCharsets.UTF_8));
             if (film.imdb().isEmpty()) return null;
-            Sources.Page p = Sources.parse(new String(read(Sources.url(film.imdb(), x.season(), x.episode(), langs,
-                0)), StandardCharsets.UTF_8));
+            Sources.Page p = Sources.parse(new String(sourcesScreen.streams(film.imdb(), x.season(), x.episode(), langs, 0),
+                StandardCharsets.UTF_8));
             if (Sources.best(p) == null) return null;
             SpannableStringBuilder cached = new SpannableStringBuilder(Sources.BOLT + " Cached");
             cached.setSpan(new Ui.Tint(Home.GREEN, 0xff0a7d3e), 0, cached.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -1078,7 +1080,7 @@ public class Main extends Activity {
                     sub.setText(series || f.runtime() == 0 ? f.line() : c.year() + " · " + Film.length(f.runtime()) + " · " + ends);
                 });
                 if (series || f.imdb().isEmpty()) return;
-                Sources.Page p = Sources.parse(new String(read(Sources.url(f.imdb(), 0, 0, langs(), 0)),
+                Sources.Page p = Sources.parse(new String(sourcesScreen.streams(f.imdb(), 0, 0, langs(), 0),
                     StandardCharsets.UTF_8));
                 Sources.Source s = Sources.best(p);
                 ui.post(() -> {
@@ -1503,8 +1505,8 @@ public class Main extends Activity {
         if (keyCode == KeyEvent.KEYCODE_MENU) { // ≡ on the remote: the settings sheet, over whatever is shown
             // not held down, not over a sheet or the grade bar (Settings itself; the language picker's close
             // reloads the sources), not while a link comes (DDD would start over Settings and come back to it)
-            if (event.getRepeatCount() == 0 && overlay == null && asking) {
-                playback.busy();
+            if (event.getRepeatCount() == 0 && overlay == null && playback.busyIfAsking()) {
+                return true;
             } else if (kids) {
                 if (event.getRepeatCount() == 0 && overlay == null) kidsScreen.grownUp(); // never Settings or a sheet
             } else if (event.getRepeatCount() == 0 && overlay == null) {

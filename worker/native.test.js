@@ -408,7 +408,7 @@ test('sources: RU/UA asked → only those, biggest first; the first 6 with TorBo
   tmdbAnswers({ ...fifteen, '/v1/api/torrents/checkcached': { success: true, data: [{ hash: hash(4) }, { hash: hash(8) }] } });
   const res = await streams('movie/tt1?lang=RU,UA');
   assert.equal(res.status, 200);
-  assert.equal(res.headers.get('Cache-Control'), 'max-age=60'); // a download Play started shows cached soon
+  assert.equal(res.headers.get('Cache-Control'), 'max-age=600'); // a download Play started: the app asks past it
   const body = await res.json();
   assert.deepEqual(body.streams.map((r) => r[0]), ruUa.slice(0, 6).map(hash));
   assert.equal(body.next, 6); // the rest: from=6
@@ -446,6 +446,34 @@ test('sources: none of the first 6 cached → best: the biggest cached one of th
   assert.deepEqual(checks, [ruUa.map(hash)], 'one TorBox call');
   tmdbAnswers({ ...fifteen, '/v1/api/torrents/checkcached': { success: true, data: [{ hash: hash(0) }] } });
   assert.equal((await (await streams('movie/tt1?lang=RU,UA&from=6')).json()).best, undefined, 'the first page\'s only');
+});
+
+test('sources: from=6 reuses from=0\'s TorBox answer kept at the edge; rows it didn\'t check are checked', async () => {
+  const stored = new Map();
+  globalThis.caches = { default: {
+    match: async (req) => stored.get(req.url)?.clone(),
+    put: async (req, res) => { stored.set(req.url, res); },
+  } };
+  try {
+    tmdbAnswers({ ...fifteen, '/v1/api/torrents/checkcached': { success: true, data: [{ hash: hash(2) }] } });
+    await streams('movie/tt1?lang=RU,UA');
+    const rest = await (await streams('movie/tt1?lang=RU,UA&from=6')).json();
+    assert.equal(asked.filter((u) => u.includes('checkcached')).length, 1, 'one TorBox call for both pages');
+    assert.deepEqual(rest.streams.map((r) => r[8]), ruUa.slice(6).map((i) => Number(i === 2)));
+    assert.equal(rest.streams.length, 6);
+    tmdbAnswers({ ...fifteen, '/v1/api/torrents/checkcached': { success: true, data: [] } });
+    await streams('movie/tt1?lang=RU,UA,KR&from=6'); // another list: its own check
+    assert.equal(asked.filter((u) => u.includes('checkcached')).length, 1);
+  } finally {
+    delete globalThis.caches;
+  }
+});
+
+test('sources: nothing in the languages asked → kept (nothing for TorBox to check), not no-store', async () => {
+  tmdbAnswers(fifteen); // checkcached down: not asked anyway
+  const res = await streams('movie/tt1?lang=BG');
+  assert.equal(res.headers.get('Cache-Control'), 'max-age=600');
+  assert.equal((await res.json()).total, 0);
 });
 
 test('sources: total counts every match, not the first 100 listed', async () => {

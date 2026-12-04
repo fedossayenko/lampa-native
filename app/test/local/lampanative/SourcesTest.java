@@ -34,6 +34,21 @@ class SourcesTest {
         assert !Sources.fallsBack(500) && !Sources.fallsBack(404) && !Sources.fallsBack(400);
     }
 
+    // The languages offered with no list's counts: the defaults first, then the ones chosen, each once.
+    void testUncounted() {
+        assert Sources.uncounted("").equals(List.of(new Sources.Language("RU", -1), new Sources.Language("UA", -1),
+            new Sources.Language("EN", -1)));
+        assert Sources.uncounted("BG,RU").equals(List.of(new Sources.Language("RU", -1), new Sources.Language("UA", -1),
+            new Sources.Language("EN", -1), new Sources.Language("BG", -1))) : Sources.uncounted("BG,RU");
+    }
+
+    // Play got TorBox's 202 (downloading): that title's list past the HTTP cache for 10 minutes.
+    void testFresh() {
+        assert !Sources.fresh(null, 5_000_000);
+        assert Sources.fresh(1_000_000L, 1_000_000 + 599_000);
+        assert !Sources.fresh(1_000_000L, 1_000_000 + 600_000);
+    }
+
     void testRefusedLately() {
         assert !Sources.refusedLately(0, 5_000_000);
         assert Sources.refusedLately(1_000_000, 1_000_000 + 599_000);

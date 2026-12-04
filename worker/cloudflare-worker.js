@@ -1279,8 +1279,9 @@ async function introJobs(request, env) {
 // languages: [[code, releases]][, best]}. Torrentio's list (Cloudflare caches it: 3-8 ms from here), each torrent once,
 // only the asked audio languages (none = all), biggest first, whole discs last; the first MAX of total. The first FIRST
 // rows come first (5 fit on the stick's screen, measured; +1 half seen); the app asks from=FIRST for the rest. from=0 checks
-// TorBox's cache for all the rows in one call: best (when none of the first FIRST is a cached one that plays) is the
-// biggest cached one that plays among the rest, a row as theirs: ▶ Play's pick, and Kids', see it.
+// TorBox's cache for all the rows in one call (kept a minute at the edge for from=FIRST: checkedOnTorBox): best (when
+// none of the first FIRST is a cached one that plays) is the biggest cached one that plays among the rest, a row as theirs:
+// ▶ Play's pick, and Kids', see it.
 // cached: 1 yes, 0 no, -1 unknown (no TORBOX_API_KEY secret, or TorBox down). audio: its tracks when read before
 // (GET /audio), else null. maxvol: its tracks as MaxVol has them (maxvolAudio) when its own aren't read, else null (the
 // app shows the file's when it has them).
@@ -1337,6 +1338,24 @@ function languagesOf(line) {
     codes.add(code === 'GB' ? 'EN' : code);
   }
   return codes.size ? [...codes] : ['EN'];
+}
+
+// from=0's answer kept a minute at this location (key: the list's), so from=FIRST, asked right after it, checks nothing
+// again when its rows were all among those checked.
+async function checkedOnTorBox(env, ctx, key, hashes, from) {
+  const edge = typeof caches !== 'undefined'; // node tests without it
+  if (from && edge) {
+    const kept = await caches.default.match(key).then((r) => r && r.json()).catch(() => null);
+    if (kept && hashes.every((h) => kept.checked.includes(h))) return new Set(kept.cached);
+  }
+  const cached = await cachedOnTorBox(env, hashes);
+  if (!from && cached && edge) {
+    const put = caches.default.put(key, new Response(JSON.stringify({ checked: hashes, cached: [...cached] }),
+      { headers: { 'Cache-Control': 'max-age=60' } })).catch(() => {});
+    if (ctx) ctx.waitUntil(put);
+    else await put;
+  }
+  return cached;
 }
 
 async function cachedOnTorBox(env, hashes) {
@@ -1621,7 +1640,9 @@ async function sources(request, env, ctx, kind, imdb, season, episode) {
   const shown = matched.sort((a, b) => a.disc - b.disc || b.bytes - a.bytes).slice(0, MAX); // stable: equal sizes keep Torrentio's order
   const from = Number(params.get('from')) || 0;
   const batch = shown.slice(from, from ? MAX : FIRST).map(({ row }) => row);
-  const cached = await cachedOnTorBox(env, shown.slice(from).map(({ row }) => row[0])); // from=0: all, for best
+  const hashes = shown.slice(from).map(({ row }) => row[0]); // from=0: all of them, for best
+  const cached = await checkedOnTorBox(env, ctx, cacheKey(new URL(request.url).origin,
+    `torbox/${kind}/${imdb}/${season || 0}/${episode || 0}?lang=${params.get('lang') || ''}`), hashes, from);
   const heard = (hash) => [audioOf.get(hash) ?? null, audioOf.get(hash)?.length ? null : maxvol[hash] ?? null];
   for (const row of batch) row.push(cached ? Number(cached.has(row[0])) : -1, ...heard(row[0]));
   const plays = ({ row, disc }) => !disc && cached?.has(row[0]);
@@ -1636,9 +1657,9 @@ async function sources(request, env, ctx, kind, imdb, season, episode) {
   }), {
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      // a minute: the film page's preload is read at Watch, and a release TorBox got since (Play started its download)
-      // shows cached soon after. TorBox not answering (-1): not kept, the next ask checks again
-      'Cache-Control': cached ? 'max-age=60' : 'no-store',
+      // what TorBox has cached changes slowly (a title whose download Play started: the app asks past its cache).
+      // TorBox not answering (-1): not kept, the next ask checks again
+      'Cache-Control': cached || !hashes.length ? 'max-age=600' : 'no-store',
       ...corsHeaders(request),
     },
   });

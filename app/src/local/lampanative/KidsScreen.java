@@ -148,11 +148,7 @@ final class KidsScreen extends Main.Part {
 
     // ▶ Play, an episode, Continue on another episode: no source list, the best cached release (Kids.pick) by language.
     void play(Film f, Home.Card c, int season, int episode) {
-        if (m.asking) {
-            m.playback.busy();
-            return;
-        }
-        if (!mayPlay(c)) return;
+        if (m.playback.busyIfAsking() || !mayPlay(c)) return;
         View level = m.pageTop;
         String langs = langs();
         Timeline.Last last = m.filmPage.last(c); // the same release (its dub) for the next episode

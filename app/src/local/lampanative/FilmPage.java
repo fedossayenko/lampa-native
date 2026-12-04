@@ -101,9 +101,10 @@ final class FilmPage extends Main.Part {
             Film f = shown.f();
             if (m.kids) m.kidsScreen.allowed.add(Timeline.card(c));
             // A film's first sources into the disk cache while the page is read, so Watch shows them at once (the
-            // worker's max-age: a minute; a series waits for its episode). Before the page's photos and posters on the pool.
+            // worker's max-age: 10 minutes; a series waits for its episode). Before the page's photos and posters on the pool.
             if (c.type().equals("movie") && !f.imdb().isEmpty() && m.pageTop == sv
-                && !Sources.refusedLately(m.refusedAt, System.currentTimeMillis())) { // else a 502 for nothing
+                && !Sources.refusedLately(m.refusedAt, System.currentTimeMillis()) // else a 502 for nothing
+                && !m.sourcesScreen.fresh(f.imdb())) { // downloading: Watch reads it past the cache anyway
                 String url = Sources.url(f.imdb(), 0, 0, m.langs(), 0);
                 m.preload = m.pool.submit(() -> {
                     cache(url);
@@ -511,7 +512,7 @@ final class FilmPage extends Main.Part {
     // ▶ Play's release: the biggest TorBox has cached in your languages (Sources.best), from the first sources the
     // page preloaded (read from the disk: no second ask). None: ▶ Play opens the list. level: the film's.
     void pickSource(Film f, Sources.Source[] best, TextView plays, View level) {
-        String url = Sources.url(f.imdb(), 0, 0, m.langs(), 0);
+        String langs = m.langs();
         Future<?> before = m.preload;
         m.load(level, "pick " + f.imdb(), () -> {
             try {
@@ -519,7 +520,7 @@ final class FilmPage extends Main.Part {
             } catch (Exception e) {
                 // read below, from the network
             }
-            return Sources.parse(new String(read(url), StandardCharsets.UTF_8));
+            return Sources.parse(new String(m.sourcesScreen.streams(f.imdb(), 0, 0, langs, 0), StandardCharsets.UTF_8));
         }, p -> {
             Sources.Source got = Sources.best(p);
             best[0] = got;
