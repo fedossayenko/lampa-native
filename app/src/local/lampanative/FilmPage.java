@@ -74,9 +74,17 @@ final class FilmPage extends Main.Part {
         info.setPadding(m.halo, 0, 0, 0);
         column.addView(info);
         fill(column, info, Film.of(c), c, pics, false);
+        TextView wait = m.ux.text("Loading…", 16, 0xff9a9a9a); // until the details come: fill() takes it away
+        wait.setPadding(0, m.dp(20), 0, 0);
+        info.addView(wait);
         m.pushLevel(sv, c.backdrop(), pics, sources == null);
         m.restoring = sources != null;
+        details(sv, column, info, wait, c, pics, sources, t);
+    }
 
+    // The worker's /card for the page; failing, wait says so and OK asks again.
+    void details(ScrollView sv, LinearLayout column, LinearLayout info, TextView wait, Home.Card c, List<ImageView> pics,
+                 int[] sources, long t) {
         m.load(null, "film " + c.id(), () -> {
             String no = m.kids ? m.kidsScreen.refusal(c) : null; // every way to a title in Kids mode comes through here
             if (no != null) return new Shown(null, no);
@@ -107,7 +115,12 @@ final class FilmPage extends Main.Part {
             loadMarks(f);
             Log.i(Main.TAG, "film details " + (System.currentTimeMillis() - t) + " ms after OK");
             if (sources != null && m.pageTop == sv) reopen(f, c, sources[0], sources[1], null, false);
-        }, () -> m.restoring = false); // the page keeps what the card gave it
+        }, () -> { // the page keeps what the card gave it
+            m.restoring = false;
+            if (m.alive(sv)) {
+                m.ux.retry(wait, "Can't load this film. Press OK to try again.", () -> details(sv, column, info, wait, c, pics, sources, t));
+            }
+        });
         // ponytail: a restore whose /card fails stays without its backdrop; Back and in again shows it
     }
 
@@ -330,7 +343,7 @@ final class FilmPage extends Main.Part {
     // no pictures); cap it if a deep chain shows in the heap
     void showPerson(Film.Actor a, Drawable photo) {
         if (backTo(l -> l.getTag() instanceof Film.Actor o && o.id() == a.id())) return;
-        rowsPage(a, a.name(), PHOTO + a.photo(), photo, Person.url(a.id()), "OK on the photo");
+        rowsPage(a, a.name(), PHOTO + a.photo(), photo, Person.url(a.id()));
     }
 
     // A genre's page (Search before typing: OK on a genre): its name, then the worker's rows (New, Popular, Best
@@ -341,7 +354,7 @@ final class FilmPage extends Main.Part {
     }
 
     // An actor's or a genre's page: tag (backTo finds it by it), the name, a photo (null: none), the worker's rows.
-    void rowsPage(Object tag, String title, String photoUrl, Drawable photo, String url, String again) {
+    void rowsPage(Object tag, String title, String photoUrl, Drawable photo, String url) {
         ScrollView sv = new ScrollView(m);
         sv.setSmoothScrollingEnabled(false);
         sv.setTag(tag);
@@ -380,9 +393,17 @@ final class FilmPage extends Main.Part {
         content.addView(info, m.getResources().getDisplayMetrics().widthPixels * 2 / 3, -2);
         column.addView(content);
         m.pushLevel(sv, "", pics, false);
-        m.load(sv, "rows " + url, () -> Person.parse(new String(read(url), StandardCharsets.UTF_8)),
-            p -> fillPerson(column, info, p, pics),
-            () -> info.addView(m.ux.text("TMDB didn't answer. Back, and " + again + " again.", 18, 0xff9a9a9a)));
+        TextView wait = m.ux.text("Loading…", 18, 0xff9a9a9a);
+        info.addView(wait);
+        rows(sv, column, info, wait, url, pics);
+    }
+
+    // The page's rows from the worker; wait: "Loading…" until then, the error OK tries again from.
+    void rows(View level, LinearLayout column, LinearLayout info, TextView wait, String url, List<ImageView> pics) {
+        m.load(level, "rows " + url, () -> Person.parse(new String(read(url), StandardCharsets.UTF_8)), p -> {
+            info.removeView(wait);
+            fillPerson(column, info, p, pics);
+        }, () -> m.ux.retry(wait, "TMDB didn't answer. Press OK to try again.", () -> rows(level, column, info, wait, url, pics)));
     }
 
     // Follow on a person's page: their coming films (directed, or a lead) go to Coming up.

@@ -148,7 +148,11 @@ final class SearchScreen extends Main.Part {
                     show(asked, f);
                 } else {
                     clear();
-                    results.addView(m.ux.text("Can't search now. Try again.", 18, 0xff9a9a9a));
+                    TextView error = m.ux.text("", 18, 0xff9a9a9a);
+                    results.addView(error);
+                    View at = screen.findFocus();
+                    m.ux.retry(error, "Can't search now. Press OK to try again.", this::find);
+                    if (at != null) at.requestFocus(); // typing goes on: the error is a press away
                 }
             });
         });

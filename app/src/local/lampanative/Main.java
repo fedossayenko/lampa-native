@@ -404,26 +404,40 @@ public class Main extends Activity {
         loadMine();
     }
 
+    boolean mineAsking; // a /mine under way
+    Runnable mineWait; // Coming up open with no /mine shown yet: drawn again when the one asked comes or fails
+
     // A fresh /mine (the worker reads CUB: ~0.5-1 s), drawn when it differs and kept on the stick for the next start.
     void loadMine() {
         Cub.Account a = account();
         if (a == null) return;
+        mineAsking = true;
+        Runnable done = () -> {
+            mineAsking = false;
+            Runnable wait = mineWait;
+            mineWait = null;
+            if (wait != null) wait.run();
+        };
         load(null, "mine", () -> {
             // lang: Coming up's "out" is out in these audio languages (the app English, the audio Russian)
             Answer r = send(withCub(open(Home.worker + "/mine?lang=" + langs(), 20000), a), null, null);
             if (r.code() != 200) throw new Status(r.code());
             return r;
         }, r -> {
-            if (account() != a) return; // signed out (or in again) meanwhile
+            if (account() != a) { // signed out (or in again) meanwhile
+                done.run();
+                return;
+            }
             String before = mineShown;
             showMine(r.body());
+            done.run();
             if (!Home.keepMine(before, r.body(), mineShown)) return; // the same, or not drawn (not valid)
             try {
                 Files.write(mineFile().toPath(), r.body().getBytes(StandardCharsets.UTF_8)); // ~2 KB
             } catch (IOException e) {
                 Log.w(TAG, "mine not kept", e);
             }
-        }, () -> { }); // the rows shown stay
+        }, done); // the rows shown stay
     }
 
     // Your rows above the TMDB ones, drawn again only when the answer changed. Focus stays on the same film when it
@@ -562,23 +576,23 @@ public class Main extends Activity {
         }
     }
 
+    TextView homeNote; // Home's error, then "Loading…" after OK on it until the rows (or the error again) come
+
     void showError() {
-        TextView retry = ux.text(Home.worker.isEmpty() ? "No worker set: on a computer, run tools/connect.sh (README, Setup)."
-            : "Can't load the home screen. Press OK to try again.", 22, Color.WHITE);
-        retry.setPadding(halo, 0, 0, 0);
-        retry.setFocusable(true);
-        retry.setOnClickListener(v -> {
-            rows.removeView(retry);
-            loadHome();
-        });
-        rows.addView(retry);
-        retry.requestFocus();
+        if (homeNote != null) rows.removeView(homeNote);
+        homeNote = ux.text("", 22, Color.WHITE);
+        homeNote.setPadding(halo, 0, 0, 0);
+        rows.addView(homeNote);
+        ux.retry(homeNote, Home.worker.isEmpty() ? "No worker set: on a computer, run tools/connect.sh (README, Setup)."
+            : "Can't load the home screen. Press OK to try again.", this::loadHome);
     }
 
     List<Home.Row> homeRows = List.of(); // the rows Home shows (Search's picks say which service each is on)
 
     void showRows(List<Home.Row> data) {
         homeRows = data;
+        if (homeNote != null) rows.removeView(homeNote);
+        homeNote = null;
         if (kids && data.isEmpty()) {
             TextView none = ux.text("The worker is still looking for titles with a dub: the first ones a few hours after it is set up, all in about a day. Try again later.", 18, 0xff9a9a9a);
             none.setPadding(halo, dp(28), 0, 0);
@@ -864,7 +878,22 @@ public class Main extends Activity {
     // yet, four weeks ahead, by day (/mine's, drawn as it last came). OK opens one.
     void openComing(View from) {
         openPage(from);
-        LinearLayout list = tabPage("Coming up");
+        fillComing(tabPage("Coming up"));
+    }
+
+    // Coming up under the tab bar; again when a /mine that hadn't come yet does (none kept on the stick, and the first
+    // ask still under way or failed: not "nothing new").
+    void fillComing(LinearLayout list) {
+        list.removeViews(1, list.getChildCount() - 1); // the tab bar stays
+        if (account() != null && mineShown.isEmpty()) {
+            TextView note = ux.text("Loading…", 16, 0xff9a9a9a);
+            list.addView(note);
+            mineWait = () -> {
+                if (alive(Ui.levelOf(list))) fillComing(list);
+            };
+            if (!mineAsking) ux.retry(note, "Can't load Coming up. Press OK to try again.", this::loadMine);
+            return;
+        }
         String audio = audioNames();
         list.addView(ux.text(cub.coming().isEmpty() ? account() == null ? "Sign in to CUB in Settings: what's coming comes "
             + "from your history." : "Nothing new for the series you watch in the next four weeks." : "Next episodes of "
@@ -967,7 +996,11 @@ public class Main extends Activity {
         if (series) {
             String next = cub.next().get(key);
             list.addView(ux.sheetRow("▶  Episodes", next, null, v -> {
-                if (film[0] == null) return;
+                if (film[0] == null) { // its details not come (or failed): the page, which asks itself
+                    closeOverlay();
+                    filmPage.openFilm(c, card, null);
+                    return;
+                }
                 if (!film[0].watchable(true)) { // no season to open: Episodes shows the first
                     Toast.makeText(this, "No episodes out yet.", Toast.LENGTH_SHORT).show();
                     return;
@@ -979,9 +1012,10 @@ public class Main extends Activity {
             }));
         } else {
             LinearLayout play = ux.sheetRow("▶  Play", picks() ? "Finding a source…" : "The sources list", null, v -> {
-                if (film[0] == null) return;
                 closeOverlay();
-                if (best[0] != null) {
+                if (film[0] == null) { // its details not come (or failed): the page, which asks itself
+                    filmPage.openFilm(c, card, null);
+                } else if (best[0] != null) {
                     playback.play(film[0], c, 0, 0, best[0].hash(), best[0].fileIdx(), best[0].title(), null);
                 } else {
                     openPage(card);
@@ -989,8 +1023,11 @@ public class Main extends Activity {
                 }
             });
             LinearLayout sources = ux.sheetRow("Sources", shownLangs(), null, v -> {
-                if (film[0] == null) return;
                 closeOverlay();
+                if (film[0] == null) {
+                    filmPage.openFilm(c, card, null);
+                    return;
+                }
                 openPage(card);
                 sourcesScreen.showSources(film[0], c, 0, 0, null, false);
             });
@@ -1054,7 +1091,13 @@ public class Main extends Activity {
             } catch (Exception e) {
                 Log.w(TAG, "quick " + c.id(), e);
                 ui.post(() -> {
-                    if (overlay == panel && playing != null && best[0] == null) playing.setText("The sources list");
+                    if (overlay != panel) return;
+                    if (film[0] == null) { // OK on its rows opens the page
+                        sub.setText("Can't load it now: OK opens the film page");
+                        if (playing != null) playing.setText("The film page");
+                    } else if (playing != null && best[0] == null) {
+                        playing.setText("The sources list");
+                    }
                 });
             }
         });
@@ -1458,9 +1501,11 @@ public class Main extends Activity {
         if (keyCode == KeyEvent.KEYCODE_MENU) { // ≡ on the remote: the settings sheet, over whatever is shown
             // not held down, not over a sheet or the grade bar (Settings itself; the language picker's close
             // reloads the sources), not while a link comes (DDD would start over Settings and come back to it)
-            if (kids) {
-                if (event.getRepeatCount() == 0 && overlay == null && !asking) kidsScreen.grownUp(); // never Settings or a sheet
-            } else if (event.getRepeatCount() == 0 && overlay == null && !asking) {
+            if (event.getRepeatCount() == 0 && overlay == null && asking) {
+                playback.busy();
+            } else if (kids) {
+                if (event.getRepeatCount() == 0 && overlay == null) kidsScreen.grownUp(); // never Settings or a sheet
+            } else if (event.getRepeatCount() == 0 && overlay == null) {
                 View on = page == null ? scroll.findFocus() : page.findFocus(); // ≡ on a Home poster: its own sheet
                 if (page == null && on != null && on.getTag() instanceof Home.Card c) quick(c, on);
                 else if (on != null && on.getTag() instanceof Cub.Played p) historyScreen.historySheet(p); // on a History row

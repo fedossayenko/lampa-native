@@ -65,7 +65,8 @@ final class History extends Main.Part {
             Answer r = send(withCub(open(Home.worker + "/mine/history?tz=" + tz, 20000), a), null, null);
             if (r.code() != 200) throw new Status(r.code());
             return Cub.history(r.body());
-        }, items -> showHistory(list, note, items, focus), () -> note.setText("Can't load History. Back, then open it again."));
+        }, items -> showHistory(list, note, items, focus),
+            () -> m.ux.retry(note, "Can't load History. Press OK to try again.", () -> fillHistory(list, focus)));
     }
 
     void showHistory(LinearLayout list, TextView note, List<Cub.Played> items, int focus) {

@@ -42,7 +42,7 @@ final class Playback extends Main.Part {
     void play(Film f, Home.Card c, int season, int episode, String hash, int fileIdx, String name,
                       View level) {
         if (m.asking) { // a second OK while the link comes: one DDD, one playback
-            Toast.makeText(m, "Still getting the link…", Toast.LENGTH_SHORT).show();
+            busy();
             return;
         }
         if (m.kids && !m.kidsScreen.mayPlay(c)) return; // Continue's too: checked, and time left today
@@ -53,7 +53,7 @@ final class Playback extends Main.Part {
             + (m.kids ? "&kids=1" : Timeline.playLog(Timeline.card(c), f.name(), season, episode)
                 + (m.homeServer.isEmpty() ? "" : "&ask=1")); // a film's /stream address, for Ask about this moment
 
-        Toast.makeText(m, "Getting the link…", Toast.LENGTH_SHORT).show();
+        waiting("Getting the link…");
         // Our DDD fork's skip times (intro, recap, credits) from the worker, asked alongside the link
         String skipPath = Timeline.segmentsPath(c, f.imdb(), season, episode, hash, fileIdx, name, Timeline.original(f));
         FutureTask<Answer> skipsAsked = skipPath == null ? null : new FutureTask<>(() -> m.ask(skipPath, null));
@@ -95,7 +95,7 @@ final class Playback extends Main.Part {
                         : e.season() == season && of.containsKey(e.episode()) ? of.get(e.episode()).overview() : "")
                         .toArray(String[]::new);
                     m.ui.post(() -> {
-                        m.asking = false;
+                        answered();
                         // Back, Home or onDestroy meanwhile: no DDD (level null: from Home, ≡ on a poster)
                         if (m.stopped || level != null && !m.alive(level)) return;
                         // Continue plays it again (Last)
@@ -128,10 +128,41 @@ final class Playback extends Main.Part {
             }
             String told = message;
             m.ui.post(() -> {
-                m.asking = false;
+                answered();
                 Toast.makeText(m, told, Toast.LENGTH_LONG).show();
             });
         });
+    }
+
+    // While a link comes (m.asking: ~1 s, up to ~40 s when TorBox is slow) its toast stays up, shown again before it
+    // goes; the answer takes it away (answered()), so what that says shows at once.
+    private Toast waiting;
+    private final Runnable again = this::showAgain;
+
+    void waiting(String text) {
+        if (waiting != null) waiting.cancel();
+        waiting = Toast.makeText(m, text, Toast.LENGTH_LONG);
+        showAgain();
+    }
+
+    private void showAgain() {
+        if (waiting == null) return;
+        waiting.show(); // the same toast again: Android keeps the one on screen up
+        m.ui.removeCallbacks(again);
+        m.ui.postDelayed(again, 3000);
+    }
+
+    // The link's answer (or none): asking ends, the waiting toast with it.
+    void answered() {
+        m.asking = false;
+        m.ui.removeCallbacks(again);
+        if (waiting != null) waiting.cancel();
+        waiting = null;
+    }
+
+    // OK, ≡ or the voice button while a link comes: told, not dropped without a word.
+    void busy() {
+        waiting("Still getting the link…");
     }
 
     // titles: the playlist's (an episode and the ones after it in its torrent): DDD goes on to the next by itself.

@@ -74,6 +74,7 @@ final class SourcesScreen extends Main.Part {
         SourceList req = new SourceList(f, c, season, episode, title, m.langs(), list, status, sub, audio,
             new ArrayDeque<>(), t, prefer, autoplay, new int[] {AUDIO_READS});
         Ui.levelOf(list).setTag(req); // onSaveInstanceState: the list to open again after process death
+        audio.setOnClickListener(v -> languages(req, Settings.uncounted(m.langs()))); // the list's counts once it comes
         loadSources(req, 0, before);
     }
 
@@ -123,6 +124,7 @@ final class SourcesScreen extends Main.Part {
             }
             return page(imdb, req.season(), req.episode(), req.langs(), from);
         }, p -> { // alive: not left
+            req.list().removeView(req.status()); // "Loading sources…", or an error tried again
             for (Sources.Source s : p.streams()) { // each release once in all the pages: it plays once
                 if (Sources.autoplays(s, req.autoplay(), req.prefer())) {
                     m.playback.play(req.f(), req.c(), req.season(), req.episode(), s.hash(), s.fileIdx(), s.title(),
@@ -135,14 +137,9 @@ final class SourcesScreen extends Main.Part {
                 m.ux.addRows(req.list(), next, 5); // the others as focus gets near them
                 return;
             }
-            req.list().removeView(req.status());
             String shown = req.langs().isEmpty() ? "all languages" : req.langs().replace(",", ", ");
-            req.sub().setText(req.title() + " · " + p.total() + " found, biggest first");
-            req.audio().setOnClickListener(v -> m.settingsScreen.showLanguages(p.languages(), () -> {
-                if (m.pageTop != req.level()) return; // left meanwhile
-                m.popLevel(false); // no backdrop: the new list goes straight on top
-                showSources(req.f(), req.c(), req.season(), req.episode(), null, false);
-            }));
+            req.sub().setText(req.title() + " · " + Sources.found(p.total()));
+            req.audio().setOnClickListener(v -> languages(req, p.languages()));
             if (p.total() == 0) req.list().addView(m.ux.text("Nothing in " + shown + ".", 16, 0xff9a9a9a));
             m.ux.addRows(req.list(), next, p.streams().size());
             // the first source, under the head (Continue: the release last played, when among them); nothing
@@ -153,8 +150,20 @@ final class SourcesScreen extends Main.Part {
             if (p.next() > 0) loadSources(req, p.next(), null);
         }, () -> {
             if (req.status().getParent() == null) req.list().addView(req.status()); // under the first 6
-            req.status().setText(from > 0 ? "The rest of the sources didn't load. Press Back and try again."
-                : "Can't load the sources. Press Back and try again.");
+            View at = req.list().findFocus(); // a row: the rest's error doesn't take it
+            m.ux.retry(req.status(), from > 0 ? "The rest of the sources didn't load. Press OK to try again."
+                : "Can't load the sources. Press OK to try again.", () -> loadSources(req, from, null));
+            if (from > 0 && at != null) at.requestFocus();
+        });
+    }
+
+    // The audio languages sheet over the list; changed, the list is asked again in them. all: the list's languages and
+    // their releases.
+    void languages(SourceList req, List<Sources.Language> all) {
+        m.settingsScreen.showLanguages(all, () -> {
+            if (m.pageTop != req.level()) return; // left meanwhile
+            m.popLevel(false); // no backdrop: the new list goes straight on top
+            showSources(req.f(), req.c(), req.season(), req.episode(), null, false);
         });
     }
 

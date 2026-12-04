@@ -169,12 +169,7 @@ final class Settings extends Main.Part {
             });
         setting(list, help, "Audio languages", m.shownLangs().replace("all languages", "All"), "Sources in these "
             + "languages first. OK picks them.", v -> {
-                // no source list here: the app's default ones and those chosen, no counts
-                Set<String> codes = new LinkedHashSet<>(List.of("RU", "UA", "EN"));
-                codes.addAll(Sources.codes(m.langs()));
-                List<Sources.Language> all = new ArrayList<>();
-                for (String code : codes) all.add(new Sources.Language(code, -1));
-                showLanguages(all, null);
+                showLanguages(uncounted(m.langs()), null); // no source list here
                 if (sheet) m.overlayBack = () -> showSettings("Audio languages");
             });
         setting(list, help, "Country", Home.countryName(m.country()), "Home's rows of what this country watches "
@@ -317,9 +312,18 @@ final class Settings extends Main.Part {
         }
     }
 
+    // The languages to pick from without a source list's counts: the app's default ones and those chosen.
+    static List<Sources.Language> uncounted(String langs) {
+        Set<String> codes = new LinkedHashSet<>(List.of("RU", "UA", "EN"));
+        codes.addAll(Sources.codes(langs));
+        List<Sources.Language> all = new ArrayList<>();
+        for (String code : codes) all.add(new Sources.Language(code, -1));
+        return all;
+    }
+
     // A side sheet: OK on a language adds or removes it, All languages takes them all. Saved for next time; when it
     // closes with the choice changed, reload runs (the source list asks again; null from Settings). releases < 0: not
-    // counted (from Settings).
+    // counted (uncounted()).
     void showLanguages(List<Sources.Language> all, Runnable reload) {
         String before = m.langs();
         LinearLayout list = m.ux.sheet("Audio languages", "OK adds or removes one.", () -> {

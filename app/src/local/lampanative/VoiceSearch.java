@@ -33,7 +33,11 @@ final class VoiceSearch extends Main.Part {
     // Settings. Android's own question can't be asked from here: Fire OS closes it at once when the voice button
     // asks (seen: six presses, each closed in 30 ms, the button "not working").
     void listen() {
-        if (m.recording || m.asking || m.restoring) return;
+        if (m.asking) { // DDD would start over Search
+            m.playback.busy();
+            return;
+        }
+        if (m.recording || m.restoring) return;
         m.closeOverlay(); // Search goes over the screen, not under a sheet
         SearchScreen s = m.pageTop != null && m.pageTop.getTag() instanceof SearchScreen o ? o : null;
         if (s == null) {

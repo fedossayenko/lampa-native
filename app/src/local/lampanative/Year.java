@@ -52,13 +52,17 @@ final class Year extends Main.Part {
         column.addView(note);
         List<ImageView> pics = new ArrayList<>();
         m.pushLevel(sv, "", pics, false);
-        if (a == null) return;
+        if (a != null) count(sv, column, note, year, a, pics);
+    }
+
+    void count(View level, LinearLayout column, TextView note, int year, Cub.Account a, List<ImageView> pics) {
         int tz = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000;
-        m.load(sv, "year", () -> {
+        m.load(level, "year", () -> {
             Answer r = send(withCub(open(Home.worker + "/mine/year?y=" + year + "&tz=" + tz, 30000), a), null, null);
             if (r.code() != 200) throw new Status(r.code());
             return Cub.year(r.body());
-        }, y -> show(column, note, y, pics), () -> note.setText("Can't count your year. Back, then open it again."));
+        }, y -> show(column, note, y, pics), () -> m.ux.retry(note, "Can't count your year. Press OK to try again.",
+            () -> count(level, column, note, year, a, pics)));
     }
 
     void show(LinearLayout column, TextView note, Cub.Year y, List<ImageView> pics) {

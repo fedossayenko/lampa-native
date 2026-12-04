@@ -148,13 +148,17 @@ final class KidsScreen extends Main.Part {
 
     // ▶ Play, an episode, Continue on another episode: no source list, the best cached release (Kids.pick) by language.
     void play(Film f, Home.Card c, int season, int episode) {
-        if (m.asking || !mayPlay(c)) return;
+        if (m.asking) {
+            m.playback.busy();
+            return;
+        }
+        if (!mayPlay(c)) return;
         View level = m.pageTop;
         String langs = langs();
         Timeline.Last last = m.filmPage.last(c); // the same release (its dub) for the next episode
         String prefer = last == null ? null : last.hash();
         m.asking = true; // a second OK asks nothing
-        Toast.makeText(m, "Finding it…", Toast.LENGTH_SHORT).show();
+        m.playback.waiting("Finding it…");
         Future<?> before = m.preload; // the film page's: its answer is this one's first
         m.preload = null;
         m.load(null, "kids sources " + c.id(), () -> {
@@ -165,7 +169,7 @@ final class KidsScreen extends Main.Part {
             }
             return Kids.find(langs, prefer, (lang, from) -> m.sourcesScreen.page(f.imdb(), season, episode, lang, from));
         }, got -> {
-            m.asking = false;
+            m.playback.answered();
             if (level != m.pageTop) return; // left meanwhile
             if (got == null) {
                 Toast.makeText(m, "This one isn't ready to play now. Pick another.", Toast.LENGTH_LONG).show();
@@ -175,7 +179,7 @@ final class KidsScreen extends Main.Part {
             Sources.Source s = got.source();
             m.playback.play(f, c, season, episode, s.hash(), s.fileIdx(), s.title(), level);
         }, () -> {
-            m.asking = false;
+            m.playback.answered();
             Toast.makeText(m, "Can't find it now. Try again.", Toast.LENGTH_LONG).show();
         });
     }
