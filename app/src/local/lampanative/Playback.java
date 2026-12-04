@@ -165,7 +165,7 @@ final class Playback extends Main.Part {
     // OK, ≡ or the voice button while a link comes: told, not dropped without a word. False: none comes.
     boolean busyIfAsking() {
         if (!m.asking) return false;
-        Toast.makeText(m, "Still getting the link…", Toast.LENGTH_SHORT).show();
+        Toast.makeText(m, "Just a moment: still on it…", Toast.LENGTH_SHORT).show();
         return true;
     }
 

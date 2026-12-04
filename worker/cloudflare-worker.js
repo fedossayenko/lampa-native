@@ -1659,7 +1659,7 @@ async function sources(request, env, ctx, kind, imdb, season, episode) {
       'Content-Type': 'application/json; charset=utf-8',
       // what TorBox has cached changes slowly (a title whose download Play started: the app asks past its cache).
       // TorBox not answering (-1): not kept, the next ask checks again
-      'Cache-Control': cached || !hashes.length ? 'max-age=600' : 'no-store',
+      'Cache-Control': cached || !hashes.length || !env.TORBOX_API_KEY ? 'max-age=600' : 'no-store',
       ...corsHeaders(request),
     },
   });
