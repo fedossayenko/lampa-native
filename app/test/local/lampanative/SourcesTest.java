@@ -198,12 +198,11 @@ class SourcesTest {
         Sources.Source onlyMaxvol = new Sources.Source("h", 0, "", List.of(), "", 0, "", List.of(), 1, null, tracks(DUNE));
         assert !Sources.fileRead(onlyMaxvol) : "MaxVol alone: the name's Atmos chip stays (its ffprobe can't see Atmos)";
         List<String> dune = List.of("RU DD+ 5.1", "UA DD 5.1", "EN TrueHD Atmos");
-        assert Sources.heard(s.withAudio(tracks(DUNE)), "RU,UA").equals(List.of(new Sources.Heard("file", dune)));
+        assert Sources.heard(s.withAudio(tracks(DUNE)), "RU,UA").equals(dune);
         Sources.Source mv = new Sources.Source("h", 0, "", List.of(), "", 0, "", List.of(), 1, null, tracks(DUNE));
-        assert Sources.heard(mv, "RU,UA").equals(List.of(new Sources.Heard("MaxVol", dune)));
-        assert Sources.heard(mv.withAudio(tracks(DUNE)), "RU,UA").equals(List.of(new Sources.Heard("file = MaxVol", dune)));
-        assert Sources.heard(mv.withAudio(tracks(WAKANDA)), "RU,UA").equals(List.of(new Sources.Heard("file",
-            List.of("RU DD+ 7.1", "UA DD 5.1", "EN DD+ Atmos")), new Sources.Heard("MaxVol", dune))) : "they differ: both";
+        assert Sources.heard(mv, "RU,UA").equals(dune) : "not read: MaxVol's";
+        assert Sources.heard(mv.withAudio(tracks(WAKANDA)), "RU,UA").equals(List.of("RU DD+ 7.1", "UA DD 5.1", "EN DD+ Atmos"))
+            : "they differ: the file's, one set, no source named";
         assert Sources.details(s, false).equals("38 GB · Rutracker") : Sources.details(s, false);
         assert Sources.audioChips(List.of(), "RU,UA").isEmpty() : "read, not MKV/MP4: as if not read";
         assert Sources.badgeColor("RU DD+ 7.1") == Sources.AUDIO && Sources.badgeColor("HEVC") == Sources.PLAIN;

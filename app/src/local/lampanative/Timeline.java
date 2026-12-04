@@ -289,14 +289,17 @@ final class Timeline {
             if (code == 202) {
                 return new Link(null, 0, "TorBox is downloading it: " + o.getInt("progress") + " %. Try again later.");
             }
-            return new Link(null, 0, "Can't get the link: " + o.optString("error", "HTTP " + code));
+            String error = o.optString("error"); // the worker's words; the code alone tells the user nothing (Playback logs it)
+            return new Link(null, 0, error.isEmpty() ? AGAIN : "Can't get the link: " + error);
         } catch (JSONException e) { // the worker's errors are a line of text ("TorBox unavailable."); not Cloudflare's page
             String line = body == null ? "" : body.strip();
             boolean text = code >= 400 && !line.isEmpty() && line.length() <= 120 && line.indexOf('<') < 0
                 && line.indexOf('\n') < 0 && line.charAt(0) != '{' && line.charAt(0) != '[';
-            return new Link(null, 0, "Can't get the link: " + (text ? line : "HTTP " + code));
+            return new Link(null, 0, text ? "Can't get the link: " + line : AGAIN);
         }
     }
+
+    static final String AGAIN = "Can't get the link. Try again.";
 
     /** What DDD is playing and where it started (ms): kept across process death (DDD playing 4K may get us killed). */
     // playlist: DDD's episodes, this one first (empty: one file). DDD answers with the address it stopped on.

@@ -23,10 +23,6 @@ final class Sources {
         }
     }
 
-    /** A row's audio chips and where they come from: "file" (read from it), "MaxVol", or "file = MaxVol" when both
-     *  say the same. Both shown side by side for now, to see which one tells the truth. */
-    record Heard(String from, List<String> chips) {}
-
     /** An audio track read from the release's file (the worker's /audio): lang the app's code (RU, UA, EN; "" not
      *  said), codec (TrueHD, DTS-HD, DTS, DD+, DD, AAC…), channels, Atmos (TrueHD's 16 channels or E-AC-3's
      *  objects, from its first frame), and its name ("Дубляж Red Head Sound"). */
@@ -135,13 +131,10 @@ final class Sources {
         return out;
     }
 
-    // Its audio chips (audioChips') from the file and from MaxVol: one group when they agree, else each with its own.
-    static List<Heard> heard(Source s, String langs) {
-        List<String> file = audioChips(s.audio(), langs), maxvol = audioChips(s.maxvol(), langs);
-        List<Heard> out = new ArrayList<>();
-        if (!file.isEmpty()) out.add(new Heard(file.equals(maxvol) ? "file = MaxVol" : "file", file));
-        if (!maxvol.isEmpty() && !maxvol.equals(file)) out.add(new Heard("MaxVol", maxvol));
-        return out;
+    // Its audio chips (audioChips'): from its file when read, else MaxVol's.
+    static List<String> heard(Source s, String langs) {
+        List<String> file = audioChips(s.audio(), langs);
+        return file.isEmpty() ? audioChips(s.maxvol(), langs) : file;
     }
 
     // Whether a row asks the worker to read its file's audio (GET /audio): cached, not read yet, while the list's

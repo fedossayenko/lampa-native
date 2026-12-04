@@ -205,14 +205,11 @@ final class SourcesScreen extends Main.Part {
 
     SpannableStringBuilder sourceLine(Sources.Source s, String langs) {
         SpannableStringBuilder line = new SpannableStringBuilder();
-        List<Sources.Heard> heard = Sources.heard(s, langs);
+        List<String> heard = Sources.heard(s, langs);
         for (String b : Sources.badges(s, Sources.fileRead(s))) m.ux.chip(line, b);
-        // size and tracker before the audio groups: a one-line row cut at its end keeps what rows are compared by
+        // size and tracker before the audio chips: a one-line row cut at its end keeps what rows are compared by
         line.append(Sources.details(s, heard.isEmpty())).append("  ");
-        for (Sources.Heard h : heard) { // its chips, then where they come from in the line's own color
-            for (String c : h.chips()) m.ux.chip(line, c);
-            line.append(h.from()).append("  ");
-        }
+        for (String c : heard) m.ux.chip(line, c);
         return line;
     }
 }

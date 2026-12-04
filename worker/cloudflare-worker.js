@@ -241,10 +241,10 @@ async function grades(request, env) {
 // Only what a card draws is sent, plus the backdrop so a film page loads it together with /card
 // (TMDB's lists are ~10× bigger, see X-Raw-Bytes), and the stick's HTTP cache keeps it for an hour.
 const HOME_ROWS = [
-  ['Watching now', 'movie/now_playing'],
+  ['In cinemas now', 'movie/now_playing'],
   ['Today in trend', 'trending/all/day'],
   ['Trending for the week', 'trending/all/week'],
-  ['Watch in cinemas', 'movie/upcoming'],
+  ['Coming to cinemas', 'movie/upcoming'],
   ['Popular films', 'movie/popular'],
   ['Popular TV shows', 'tv/popular'],
 ];
@@ -257,10 +257,13 @@ function tmdb(env, path, query = '', language = 'en-US') {
 }
 
 // A Home card: [id, type, name, year, poster_path, score, backdrop_path]. Never null: the stick's org.json turns it
-// into the text "null".
+// into the text "null". score 0 (none shown) under VOTES_MIN votes: a few fans' 9.0 isn't a score; a card that doesn't
+// say its votes (a CUB card from before) keeps its score.
+const VOTES_MIN = 50;
+const scored = (m) => (m.vote_count ?? VOTES_MIN) >= VOTES_MIN;
 function cardOf(m, type) {
   return [m.id, type, m.title || m.name || '', (m.release_date || m.first_air_date || '').slice(0, 4),
-    m.poster_path, Math.round((m.vote_average || 0) * 10), m.backdrop_path || ''];
+    m.poster_path, scored(m) ? Math.round((m.vote_average || 0) * 10) : 0, m.backdrop_path || ''];
 }
 
 // A GET answer kept at this Cloudflare location for its max-age (Cache API): asked again, nothing is fetched. The
@@ -746,7 +749,7 @@ async function filmCard(request, env, type, id) {
     const v = Math.round(sum((k) => r[k] * NORM[k] * WEIGHTS[k]) / sum((k) => WEIGHTS[k]));
     scores.push([VERDICTS.find(([min]) => v >= min)[1], String(v), v]);
   }
-  if (m.vote_average > 0) scores.push(['TMDB', m.vote_average.toFixed(1), Math.round(m.vote_average * 10)]);
+  if (m.vote_average > 0 && scored(m)) scores.push(['TMDB', m.vote_average.toFixed(1), Math.round(m.vote_average * 10)]);
   for (const [k, label, f] of SHOW) if (r[k] > 0) scores.push([label, f(r[k]), Math.round(r[k] * NORM[k])]);
 
   const runtime = m.runtime > 0 ? `${m.runtime >= 60 ? Math.floor(m.runtime / 60) + 'h ' : ''}${m.runtime % 60}m` : '';
@@ -799,7 +802,7 @@ async function filmCard(request, env, type, id) {
     where: whereToWatch(m['watch/providers']?.results?.[country]),
     family,
     cert: family ? certOf(m, type) : '',
-    similar: (m.recommendations?.results || []).filter((p) => p.poster_path && (p.vote_count || 0) >= 50
+    similar: (m.recommendations?.results || []).filter((p) => p.poster_path && (p.vote_count || 0) >= VOTES_MIN
       && (p.release_date || p.first_air_date || '9') <= new Date().toISOString().slice(0, 10))
       .slice(0, 14).map((p) => cardOf(p, p.media_type || type)),
   }), {

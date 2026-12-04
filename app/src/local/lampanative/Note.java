@@ -92,7 +92,7 @@ record Note(String article, String question, List<Line> lines) {
             case NO_WORKER -> "The worker isn't answering: try again.";
             case NO_HOME -> "Claude isn't answering (the home server).";
             case 200 -> "Couldn't read the answer: try again.";
-            default -> "Couldn't get it (" + code + ").";
+            default -> "Couldn't get it: try again."; // the code is logged (FilmNotes)
         };
     }
 

@@ -60,7 +60,7 @@ class NoteTest {
         assert Note.failed(502).contains("try again");
         assert Note.failed(Note.NO_HOME).contains("home server") && Note.failed(Note.NO_WORKER).contains("worker");
         assert Note.failed(200).startsWith("Couldn't read");
-        assert Note.failed(500).equals("Couldn't get it (500).");
+        assert Note.failed(500).equals("Couldn't get it: try again.") : "no bare code on screen";
     }
 
     // The worker first; the home server only on its 404 (none kept yet); the sheet says whose answer failed.

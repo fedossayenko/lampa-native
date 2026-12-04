@@ -29,15 +29,21 @@ test('sends only what a card draws: [id, type, name, year, poster, score, backdr
         { id: 2, media_type: 'tv', name: 'Series', first_air_date: '2021-09-24', poster_path: '/q.jpg', vote_average: 0 },
         { id: 3, media_type: 'person', name: 'Actor', profile_path: '/a.jpg' },
         { id: 4, media_type: 'movie', title: 'No poster', release_date: '2020-01-01', poster_path: null },
+        { id: 5, media_type: 'movie', title: 'Few votes', release_date: '2026-11-01', poster_path: '/f.jpg', vote_average: 9.4,
+          vote_count: 12 },
       ],
     },
+    'movie/now_playing': { results: [] },
+    'movie/upcoming': { results: [] },
   });
   const res = await worker.fetch(new Request('https://w/home', { headers: tv }), env);
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('Cache-Control'), 'max-age=3600');
   // the other five rows failed (500) and are left out instead of blanking the screen
   assert.deepEqual((await res.json()).rows, [
-    ['Today in trend', [[1, 'movie', 'Film', '2026', '/p.jpg', 86, '/b.jpg'], [2, 'tv', 'Series', '2021', '/q.jpg', 0, '']]],
+    ['In cinemas now', []], ['Today in trend', [[1, 'movie', 'Film', '2026', '/p.jpg', 86, '/b.jpg'],
+      [2, 'tv', 'Series', '2021', '/q.jpg', 0, ''], [5, 'movie', 'Few votes', '2026', '/f.jpg', 0, '']]], // 12 votes: no score
+    ['Coming to cinemas', []],
   ]);
 });
 
@@ -344,6 +350,13 @@ test('a director\'s page: the films directed (not produced), then roles, each on
   assert.match(p.line, /^Director · Born 1967 \(\d+\) · Quebec, Canada$/);
   assert.deepEqual(Object.fromEntries(p.rows.map(([t, cards]) => [t, cards.map((c) => c[2])])),
     { Coming: ['Dune: Part Three'], 'Best rated': ['Arrival', 'Prisoners', 'A role'], Films: ['A role', 'Arrival', 'Prisoners'] });
+});
+
+test('film page: no TMDB score under 50 votes', async () => {
+  tmdbAnswers({ 'movie/9': { title: 'Few votes', vote_average: 9.1, vote_count: 3 } });
+  assert.deepEqual((await (await card('movie/9')).json()).scores, []);
+  tmdbAnswers({ 'movie/9': { title: 'Enough', vote_average: 7.2, vote_count: 50 } });
+  assert.deepEqual((await (await card('movie/9')).json()).scores, [['TMDB', '7.2', 72]]);
 });
 
 test('film page: the director first in the photos row, as "Director"', async () => {

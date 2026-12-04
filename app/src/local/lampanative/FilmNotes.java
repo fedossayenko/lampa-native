@@ -57,7 +57,7 @@ final class FilmNotes extends Main.Part {
             Note.Got got = Note.fetch(() -> m.ask(Note.path(kind, c, lang), null), () -> write(kind, c, f.imdb(), lang, 150000));
             Note note = got.note();
             String why = Note.failed(got.code());
-            if (note == null) Log.w(Main.TAG, "note: " + why);
+            if (note == null) Log.w(Main.TAG, "note: " + got.code() + " " + why);
             m.ui.post(() -> {
                 if (!list.isAttachedToWindow()) return;
                 if (note == null || note.lines().isEmpty()) list.addView(reading("", note == null ? why : note.empty(kind)));

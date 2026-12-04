@@ -122,9 +122,10 @@ final class Playback extends Main.Part {
                     return;
                 }
                 message = l.message();
+                Log.w(Main.TAG, "play " + hash + ": HTTP " + a.code() + " " + message); // the code: here, not on screen
             } catch (Exception e) {
                 Log.w(Main.TAG, "play " + hash, e);
-                message = e instanceof FileNotFoundException ? e.getMessage() : "Can't get the link. Try again.";
+                message = e instanceof FileNotFoundException ? e.getMessage() : Timeline.AGAIN;
             }
             String told = message;
             m.ui.post(() -> {

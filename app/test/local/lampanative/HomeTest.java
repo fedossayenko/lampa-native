@@ -5,7 +5,7 @@ import java.util.List;
 class HomeTest {
     static final String JSON = """
         {"rows": [
-          ["Watching now", [[791523, "movie", "Wildwood", "2026", "/a.jpg", 86, "/b.jpg"],
+          ["In cinemas now", [[791523, "movie", "Wildwood", "2026", "/a.jpg", 86, "/b.jpg"],
                             [1399, "tv", "Game of Thrones", "2011", "/p.jpg", 85, ""]]],
           ["Top series", []]
         ]}""";
@@ -13,7 +13,7 @@ class HomeTest {
     void testParsesRowsInOrder() throws Exception {
         List<Home.Row> rows = Home.parse(JSON);
         assert rows.size() == 2 : rows;
-        assert rows.get(0).title().equals("Watching now") : rows.get(0).title();
+        assert rows.get(0).title().equals("In cinemas now") : rows.get(0).title();
         assert rows.get(1).title().equals("Top series") && rows.get(1).cards().isEmpty() : rows.get(1);
     }
 
