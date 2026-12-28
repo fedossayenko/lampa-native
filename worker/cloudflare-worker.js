@@ -3073,7 +3073,7 @@ function rankRecs(seeds, lists, skip) {
 }
 
 // One genre (TMDB's first) at most GENRE_SHARE of the picks so far (2 while there are few): the others wait at the end,
-// in order, so any first part of the row (/mine shows 20 of the 60) is mixed. Seen 2026-12-28: thrillers on thrillers.
+// in order, so any first part of the row (/mine shows FORYOU_HOME of the 60) is mixed. Seen 2026-12-28: thrillers on thrillers.
 function spread(keys, genreOf) {
   const kept = [], later = [], count = new Map();
   for (const k of keys) {
@@ -3187,7 +3187,7 @@ async function refreshForYou(env) {
 // - the pool: For you's 60, New in 4K's newest UHD_POOL, and up to GEMS_MAX less-known recommendations of the Loved and
 //   Liked (under GEM_VOTES votes, TMDB 7+, out on digital); never what was graded, marked, played to 90 % or given up on
 //   (the play log), nor a kids' title (theirs is Kids mode's). /mine leaves out what CUB's history has played since.
-// - Because you loved X (BECAUSE_ROWS), from the newest Loved grown-up film with ROW_MIN usable recommendations.
+// - Because you loved X (BECAUSE_ROWS), from the newest Loved grown-up films with ROW_MIN usable recommendations each.
 // - the LLM's CURATED_ROWS rows with a reason each for a title
 //   ("Because you loved Knives Out", "Hidden gems"), checked by curatedRows: candidates only, each once, FRANCHISE_MAX a
 //   franchise, GEM_SHARE under GEM_VOTES votes.
@@ -3196,7 +3196,7 @@ async function refreshForYou(env) {
 const CURATE_FETCH = 30;
 const CURATE_HOUR = 2; // UTC: the night's quiet hour (Kids' titles aren't refreshed then)
 const CURATE_EVERY = 20 * 3600e3;
-const CURATED_ROWS = 2; // with BECAUSE_ROWS: 36 cards at most more on Home (review 2: Posters' near-screen
+const CURATED_ROWS = 2; // with BECAUSE_ROWS: 48 cards at most more on Home (review 2: Posters' near-screen
 // walk and showMine's rebuild grow with the cards; Home was 160)
 const CURATED_CARDS = 12; // a row: Home's memory is its views (posters only near the screen), so the new rows stay short
 const ROW_MIN = 4;
@@ -3206,7 +3206,8 @@ const GEMS_MAX = 50;
 const GEM_VOTES = 5000;
 const GEM_SHARE = 0.3;
 const FRANCHISE_MAX = 2;
-const BECAUSE_ROWS = 1; // from the newest Loved with ROW_MIN usable recommendations
+const BECAUSE_ROWS = 2; // from the newest Loved with ROW_MIN usable recommendations (2 since Watch again went, 2026-12-28)
+const FORYOU_HOME = 30; // For you's cards on Home (20 until 2026-12-28)
 const CLAUDE_MODEL = 'claude-haiku-5-5';
 const CLAUDE_MS = 25000;
 
@@ -3845,7 +3846,7 @@ async function mine(request, env) {
     .filter(([, cards]) => cards.length);
   const unseenCard = (c) => unseen(c[1], c[0]);
   const picked = rowsOf(JSON.parse(curated[0]?.rows || '[]'), unseenCard);
-  const forYou = newOnHome(JSON.parse(picks[0]?.cards || '[]'), unseenCard, 20);
+  const forYou = newOnHome(JSON.parse(picks[0]?.cards || '[]'), unseenCard, FORYOU_HOME);
   const why = JSON.parse(picks[0]?.why || '{}'); // For you's "loved Up": the row's title says it while one is focused
   const because = Object.fromEntries(forYou.map((c) => [`${c[1]}_${c[0]}`, why[`${c[1]}_${c[0]}`]]).filter(([, b]) => b));
   const in4k = uhd.filter((r) => unseen(r.type, r.id) && !onHome.has(`${r.type}_${r.id}`)).slice(0, 20) // 20 parsed, not 100

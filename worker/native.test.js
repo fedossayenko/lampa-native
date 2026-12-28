@@ -4377,8 +4377,8 @@ test('curator: the model chooses from the candidates only; each once, 2 a franch
     bm(2, 'history', 'movie', Date.now(), { id: 5, title: 'Five' })]) });
   const { rows } = await (await getMine(e)).json();
   const shown = Object.fromEntries(rows.map(([t, l]) => [t, l.map((c) => c[0])]));
-  assert.deepEqual(rows.map(([t]) => t), ['Clever crime', 'Saga night', 'For you', 'Because you loved Knives Out'],
-    'one Because you loved (BECAUSE_ROWS): Home\'s cards kept to 36 more');
+  assert.deepEqual(rows.map(([t]) => t), ['Clever crime', 'Saga night', 'For you', 'Because you loved Knives Out', 'Because you loved Heat'],
+    'two Because you loved (BECAUSE_ROWS), the newest Loved first: Home\'s cards kept to 48 more');
   assert.deepEqual(shown['For you'], [202, 203, 204, 205, 206, 207, 208, 209, 213, 214], 'without the curator\'s and what was played');
   assert.deepEqual(shown['Because you loved Knives Out'], [103, 104, 105, 106, 107], 'each card once on Home');
 });
