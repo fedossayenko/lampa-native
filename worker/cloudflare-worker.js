@@ -1097,7 +1097,8 @@ async function notes(request, env, type, id, kind) {
 // Wikidata id → the enwiki article → the season's page, else the series' or its list of episodes), TMDB's overview for
 // an episode it has none of; only episodes up to that one, so it can't tell what comes after. An answer with a word
 // written in capitals that the summaries don't have (a made-up name, or one from what the model knows of later seasons)
-// is refused: 502, nothing kept, asked again next time. For the stick (X-Play-Token).
+// is refused: 502, nothing kept, asked again next time; one written while a Wikipedia read failed is sent, not kept.
+// For the stick (X-Play-Token).
 // gpt-oss-120b (in the account's catalog 2026-12-28): free in Workers AI's daily allowance (~300 neurons a recap of 10k).
 const RECAPS = '@cf/openai/gpt-oss-120b';
 const RECAP_MS = 45000; // each model call (a reasoning model: 3-44 s seen)
@@ -1130,18 +1131,21 @@ async function recap(request, env, id, season, episode) {
   const until = Date.now() + RECAP_ALL;
   // the English one, kept as soon as it passes: another language, or a translation that failed, costs a translation only
   let en = lang === 'English' ? null : await keptIn('English');
+  let whole = true; // a recap written while a read failed is sent but not kept, nor its translation
   if (!en) {
-    en = await recapEnglish(env, id, season, episode, until);
-    if (typeof en !== 'string') return corsError(request, en.error, en.status);
-    await keep('English', en);
+    const made = await recapEnglish(env, id, season, episode, until);
+    if (made.error) return corsError(request, made.error, made.status);
+    ({ text: en, whole } = made);
+    if (whole) await keep('English', en);
   }
   const text = lang === 'English' ? en : await recapRun(env, recapTranslate(lang), en, until);
   if (!text) return corsError(request, 'No recap.', 502);
-  if (lang !== 'English') await keep(lang, text);
+  if (lang !== 'English' && whole) await keep(lang, text);
   return answer(text);
 }
 
-// The English recap (recap's), checked against its source; {status, error} when there is none. until: Date.now()'s
+// The English recap (recap's), checked against its source: {text, whole}, whole when every read it needed came (so it
+// may be kept); {status, error} when there is none. until: Date.now()'s
 // time everything must end by.
 async function recapEnglish(env, id, season, episode, until) {
   const left = (most) => Math.max(1, Math.min(most, until - Date.now()));
@@ -1150,8 +1154,7 @@ async function recapEnglish(env, id, season, episode, until) {
   const [show, ...tmdbSeasons] = await Promise.all([tmdb(env, `tv/${id}`, '&append_to_response=external_ids'),
     ...seasons.map((k) => tmdb(env, `tv/${id}/season/${k}`))].map((p) => p.then(json).catch(() => null)));
   if (!show) return { status: 502, error: 'TMDB unavailable.' };
-  const wiki = await wikiSeasons(show.external_ids?.wikidata_id, seasons, left)
-    .catch((e) => (console.log('wiki', String(e)), new Map()));
+  const { got: wiki, failed } = await wikiSeasons(show.external_ids?.wikidata_id, seasons, left);
   const lines = [];
   seasons.forEach((k, i) => {
     const told = new Map((tmdbSeasons[i]?.episodes || []).map((e) => [e.episode_number, e]));
@@ -1179,7 +1182,8 @@ async function recapEnglish(env, id, season, episode, until) {
     console.log('recap refused', id, season, episode, made.join(' ') || 'no answer');
     return { status: 502, error: 'No recap.' };
   }
-  return en;
+  // written without a source that failed to come: sent, but not kept (asked again next time)
+  return { text: en, whole: !failed };
 }
 
 // RECAPS' answer as text, '' on a failure or past RECAP_MS. Low reasoning (reasoning_effort: Workers AI's chat format
@@ -1207,20 +1211,25 @@ function unsourced(text, source) {
     .filter((w) => w.length > 1 && /^\p{Lu}/u.test(w) && !known.has(w.toLowerCase()));
 }
 
-// The seasons' episodes from the English Wikipedia: Map(season -> Map(episode -> {title, summary})), a season it has
-// none for left out. Three subrequests at most (Wikidata, the seasons' pages, the series' page and its list); a page's
-// wikitext is 50-200 KB, parsed here in ~1 ms (measured on The Office's, Foundation's, Slow Horses'), whole pages only
-// asked when the seasons' own have nothing. left(ms): what is left of the route's time, at most ms.
+// The seasons' episodes from the English Wikipedia: {got: Map(season -> Map(episode -> {title, summary})), failed}, a
+// season it has none for left out; failed when a read failed (what the others gave is still in got). Three
+// subrequests at most (Wikidata, the seasons' pages, the series' page and its list); a page's wikitext is 50-200 KB,
+// parsed here in ~1 ms (measured on The Office's, Foundation's, Slow Horses'), whole pages only asked when the seasons'
+// own have nothing. left(ms): what is left of the route's time, at most ms.
 // Namesakes: the pages are taken in the order of the titles asked (the article's own first), and one reached only
 // through a title without the article's "(American TV series)" ("The Office series 2", the British one) only when it
 // is a season's page whose lead links to the article.
 async function wikiSeasons(qid, seasons, left = (ms) => ms) {
   const got = new Map();
-  if (!/^Q\d+$/.test(qid || '')) return got;
-  const wd = await fetch(`https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=sitelinks`
-    + `&sitefilter=enwiki&ids=${qid}`, { ...WIKI, ...within(left(8000)) });
-  const title = wd.ok ? (await wd.json()).entities?.[qid]?.sitelinks?.enwiki?.title : null;
-  if (!title) return got;
+  // JSON from url, null on a failure (a timeout, an error status, a bad body): then failed, and what was read kept
+  let failed = false;
+  const read = (url) => fetch(url, { ...WIKI, ...within(left(8000)) }).then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+    .catch((e) => { console.log('wiki', url.slice(0, 80), String(e)); failed = true; return null; });
+  if (!/^Q\d+$/.test(qid || '')) return { got, failed };
+  const wd = await read(`https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=sitelinks`
+    + `&sitefilter=enwiki&ids=${qid}`);
+  const title = wd?.entities?.[qid]?.sitelinks?.enwiki?.title;
+  if (!title) return { got, failed };
   const base = title.replace(/ \([^)]*\)$/, ''); // "Foundation (TV series)": "Foundation season 2"
   // the seasons' own pages (one may lead to the series' page, at its section), then the series' page and its list
   const linked = new RegExp(`\\[\\[\\s*${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '[ _]')}\\s*[|\\]]`);
@@ -1228,11 +1237,10 @@ async function wikiSeasons(qid, seasons, left = (ms) => ms) {
     [title, `List of ${title} episodes`, `List of ${base} episodes`]]) {
     if (seasons.every((k) => got.has(k))) break;
     const asked = [...new Set(titles)];
-    const res = await fetch('https://en.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&redirects=1'
-      + `&prop=revisions&rvprop=content&rvslots=main&titles=${encodeURIComponent(asked.join('|'))}`,
-    { ...WIKI, ...within(left(8000)) });
-    if (!res.ok) break;
-    const query = (await res.json()).query || {};
+    const res = await read('https://en.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&redirects=1'
+      + `&prop=revisions&rvprop=content&rvslots=main&titles=${encodeURIComponent(asked.join('|'))}`);
+    if (!res) break;
+    const query = res.query || {};
     // where each title asked leads (normalized, then redirected), and so each page's first title asked
     const to = new Map([...(query.normalized || []), ...(query.redirects || [])].map((r) => [r.from, r.to]));
     const lead = (t) => { for (let i = 0; i < 5 && to.has(t); i++) t = to.get(t); return t; };
@@ -1255,7 +1263,7 @@ async function wikiSeasons(qid, seasons, left = (ms) => ms) {
       }
     }
   }
-  return got;
+  return { got, failed };
 }
 
 // The {{Episode list}} templates (and /sublist's) of season n in a page's wikitext: a season page's all; a series' or
@@ -1277,13 +1285,23 @@ function wikiEpisodes(text, n, whole) {
     const found = new Map();
     for (let at = part.indexOf('{{Episode list'); at >= 0; at = part.indexOf('{{Episode list', at + 2)) {
       const p = templateParams(part, at);
-      const number = Number(p.EpisodeNumber2) || Number(p.EpisodeNumber) || found.size + 1;
+      const number = episodeNumber(p, 'EpisodeNumber2') || episodeNumber(p, 'EpisodeNumber');
       const summary = plain(p.ShortSummary || '');
-      if (summary) found.set(number, { title: plain(p.Title || ''), summary });
+      const title = p.Title ?? Object.keys(p).filter((k) => /^Title_\d+$/.test(k)).map((k) => p[k]).join(' / ');
+      if (summary && number) found.set(number, { title: plain(title || ''), summary });
     }
     if (found.size) return found;
   }
   return new Map();
+}
+
+// An {{Episode list}}'s number in name (and name_1, name_2…: NumParts'): the last one of them all, so a double
+// episode ("1–2", "1{{hr}}2") is told once all of it is watched; 0 when none can be read (the entry is left out, and
+// TMDB's overview stands in).
+function episodeNumber(p, name) {
+  const all = Object.keys(p).filter((k) => k === name || new RegExp(`^${name}_\\d+$`).test(k))
+    .flatMap((k) => plain(p[k]).match(/\d+/g) || []).map(Number);
+  return all.length ? Math.max(...all) : 0;
 }
 
 // A template's named parameters from its "{{" at: top-level "|name = value" pairs, nested {{ }} and [[ ]] kept whole.

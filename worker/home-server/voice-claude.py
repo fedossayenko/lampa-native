@@ -148,7 +148,7 @@ def understand(text, taste=''):
 
 
 seen = {}  # signature -> when it stops counting
-busy_lock = threading.Lock()
+seen_lock = threading.Lock()
 understanding = threading.Semaphore(UNDERSTANDING)
 asking = threading.Semaphore(ASKING)
 
@@ -166,7 +166,7 @@ def allowed(token, headers, body, now=None):
         return False
     if not hmac.compare_digest(sig.encode(), signed(token, when, body).encode()):
         return False
-    with busy_lock:
+    with seen_lock:
         for k in [k for k, until in seen.items() if until < now]:
             del seen[k]
         if sig in seen:

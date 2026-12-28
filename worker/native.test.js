@@ -4910,3 +4910,49 @@ test('recap: written from the episodes up to the last one watched, names checked
   assert.equal(e.AI.calls.length, calls + 1);
   assert.equal((await worker.fetch(new Request('https://w/recap/5/2/2'), e)).status, 403, 'the stick only');
 });
+
+// An episode's number: a double one's ("1–2", "5{{hr}}6") and NumParts' (EpisodeNumber2_1, _2) its last, so it is told
+// only once all of it is watched; one with no number (and an empty summary before it) left out, TMDB's overview in its
+// place. A Wikipedia read that fails keeps what the others gave, and the recap is sent but not kept.
+test('recap: double and NumParts episodes under their last number, a failed read not kept', async () => {
+  const entry = (params, sum) => `
+{{Episode list
+${Object.entries(params).map(([k, v]) => ` |${k} = ${v}`).join('\n')}
+ |ShortSummary = ${sum}
+}}`;
+  const page = 'The second season of [[Show (TV series)|Show]].\n== Episodes ==\n{{Episode table|episodes='
+    + entry({ EpisodeNumber2: '1–2', Title: 'Wed' }, 'Ana and Bo wed.')
+    + entry({ NumParts: 2, EpisodeNumber2_1: 3, EpisodeNumber2_2: 4, Title_1: 'Cy', Title_2: 'Cy b' }, 'Cy arrives.')
+    + entry({ EpisodeNumber2: 5 }, '')
+    + entry({ EpisodeNumber2: 'TBA' }, 'Dee leaves.')
+    + entry({ EpisodeNumber2: '5{{hr}}6' }, 'Eve returns.') + '}}';
+  let wikiDown = true;
+  globalThis.fetch = async (url) => {
+    const u = new URL(url);
+    if (u.pathname === '/3/tv/7') return Response.json({ name: 'Show', first_air_date: '2020-01-01', external_ids: { wikidata_id: 'Q9' } });
+    if (u.pathname === '/3/tv/7/season/1') return Response.json({ episodes: [{ episode_number: 1, name: 'A', overview: 'TMDB a.' }] });
+    if (u.pathname === '/3/tv/7/season/2') {
+      return Response.json({ episodes: [1, 2, 3, 4, 5, 6].map((n) => ({ episode_number: n, name: `E${n}`, overview: `TMDB ${n}.` })) });
+    }
+    if (u.hostname === 'www.wikidata.org') return Response.json({ entities: { Q9: { sitelinks: { enwiki: { title: 'Show (TV series)' } } } } });
+    const titles = u.searchParams.get('titles').split('|');
+    if (titles.includes('Show season 2')) {
+      return Response.json({ query: { pages: [{ title: 'Show season 2', revisions: [{ slots: { main: { content: page } } }] }] } });
+    }
+    if (wikiDown) throw new Error('timed out'); // the series' page, for season 1
+    return Response.json({ query: { pages: [] } });
+  };
+  const e = { ...env, DB: d1(), AI: { calls: [], async run(model, input) { this.calls.push(input); return { choices: [{ message: { content: 'Ana and Bo wed.' } }] }; } } };
+  const get = (ep) => worker.fetch(new Request(`https://w/recap/7/2/${ep}`, { headers: tv }), e);
+  assert.deepEqual(await (await get(3)).json(), { text: 'Ana and Bo wed.' }, 'sent');
+  assert.equal(e.AI.calls[0].messages[1].content, 'Show (2020), up to season 2, episode 3.\n\n'
+    + 'Season 1, episode 1 "A": TMDB a.\nSeason 2, episode 1 "E1": TMDB 1.\nSeason 2, episode 2 "E2": Ana and Bo wed.\n'
+    + 'Season 2, episode 3 "E3": TMDB 3.', 'the season page read though the next read failed; nothing of the 3–4 part');
+  assert.equal(e.DB.raw.prepare('SELECT COUNT(*) AS n FROM recaps').get().n, 0, 'a read failed: not kept');
+  wikiDown = false;
+  e.AI.calls = [];
+  await get(5);
+  assert.equal(e.AI.calls[0].messages[1].content.split('\n').slice(5).join('\n'), 'Season 2, episode 3 "E3": TMDB 3.\n'
+    + 'Season 2, episode 4 "E4": Cy arrives.\nSeason 2, episode 5 "E5": TMDB 5.', 'no Dee (no number), no Eve (5–6)');
+  assert.equal(e.DB.raw.prepare('SELECT COUNT(*) AS n FROM recaps').get().n, 1, 'every read came: kept');
+});
