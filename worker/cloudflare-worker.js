@@ -1260,11 +1260,11 @@ function otherTitles(a, b) {
 // - an acronym (3-6 letters) of a run of capitalised source words ("TVA" for "Time Variance Authority", "BLT" for
 //   "Bureau of Lost Time"; not "FBI" for "finds brutal intruders"), and words written with capitals whose initials
 //   are an acronym (3-6 letters) of the source ("Time Variance Authority" for "TVA"; not "Emily Rose" for "ER", nor
-//   "Thor, Vision and Alfred" for "TVA": punctuation ends a run, "and" joins only as the source writes it).
+//   "Thor, Vision and Alfred" for "TVA": punctuation ends a run, "and" joins in the source's runs, never the answer's).
 // A sentence's first word is capitalised anyway: a common opener (RECAP_OPENERS: "Along", "Tensions", "Rescued")
 // passes too, and one of 6+ letters that starts as a word the source writes in lower case ("Determined" for
 // "determines"); "Emily" with no Emily in the source is refused. Sentences end at . ! ? … or : and any closing quote
-// or bracket, not at the dot of "Dr." or "Mr.".
+// or bracket, not at the dot of "Dr." or "Mr."; after "St." (a street, or a sentence's end) an opener passes too.
 const RECAP_OPENERS = new Set(('a after again all alone along also although amid an and angry anyway as at back '
   + 'because before betrayed both broken but by convinced desperate despite determined during each earlier elsewhere '
   + 'even eventually every everyone everything faced feeling finally following for from furious grieving haunted '
@@ -1291,9 +1291,9 @@ const singulars = (w) => {
 };
 const capital = (w) => /^\p{Lu}/u.test(w || '');
 // the initials of runs of words written with capitals and of each part of them (joins inside skipped): "The Time
-// Variance Authority" -> TTVA, TVA, VA… Punctuation ends a run ("Thor, Vision"), and "and" joins only where and(i)
-// says so.
-function recapInitials(sentence, and = () => true) {
+// Variance Authority" -> TTVA, TVA, VA… Punctuation ends a run ("Thor, Vision"), and "and" joins only when and is
+// set (in the source, not in an answer).
+function recapInitials(sentence, and = true) {
   const out = [];
   let run = [];
   const end = () => {
@@ -1307,7 +1307,7 @@ function recapInitials(sentence, and = () => true) {
   };
   sentence.forEach((w, i) => {
     if (capital(w) && !/^\p{Lu}{2,}$/u.test(w)) run.push(i);
-    else if (!(run.length && RECAP_JOINS.has(w) && (w !== 'and' || and(i)))) end();
+    else if (!(run.length && RECAP_JOINS.has(w) && (w !== 'and' || and))) end();
   });
   end();
   return out;
@@ -1319,14 +1319,13 @@ const titled = (s, i) => {
   return at >= 2 && ['of', 'in', 'from'].includes(s[at]) && capital(s[at - 1]) && RECAP_TITLES.has(s[at - 1].toLowerCase());
 };
 function unsourced(text, source) {
-  const split = (t) => t.split(/(?<!(?:^|[^\p{L}])(?:Dr|Mr|Mrs|Ms|Jr|St|Prof))[.!?…:]+["”’')\]]*\s+|\n+/u)
+  const split = (t) => t.split(/(?<!(?:^|[^\p{L}])(?:Dr|Mr|Mrs|Ms|St|Prof))[.!?…:]+["”’')\]]*\s+|\n+/u)
     .map((x) => {
       const t = x.match(/[\p{L}\p{N}]+|[^\s\p{L}\p{N}'’-]/gu) || []; // words, and punctuation that ends a run
       while (t.length && !/[\p{L}\p{N}]/u.test(t[0])) t.shift();
       return t;
     });
   const words = source.match(/[\p{L}\p{N}]+/gu) || [];
-  const lower = source.toLowerCase();
   const known = new Set(words.flatMap((w) => singulars(w.toLowerCase())));
   const stems = new Set(words.filter((w) => w.length >= 5 && !capital(w)).map((w) => w.slice(0, 5)));
   const acronyms = new Set(words.filter((w) => /^\p{Lu}{3,6}$/u.test(w)));
@@ -1337,8 +1336,8 @@ function unsourced(text, source) {
   const opener = (w) => RECAP_OPENERS.has(w.toLowerCase()) || (w.length >= 6 && stems.has(w.slice(0, 5).toLowerCase()));
   return split(text).flatMap((s) => {
     const spelt = acronyms.size
-      ? new Set(recapInitials(s, (i) => lower.includes(`${s[i - 1]} and ${s[i + 1]}`.toLowerCase())).filter((r) => acronyms.has(r.initials)).flatMap((r) => r.at)) : new Set();
-    return s.filter((w, i) => w.length > 1 && capital(w) && !(i === 0 && opener(w)) && !sourced(w) && !spelt.has(i)
+      ? new Set(recapInitials(s, false).filter((r) => acronyms.has(r.initials)).flatMap((r) => r.at)) : new Set();
+    return s.filter((w, i) => w.length > 1 && capital(w) && !((i === 0 || (s[i - 1] === '.' && s[i - 2] === 'St')) && opener(w)) && !sourced(w) && !spelt.has(i)
       && !titled(s, i));
   });
 }

@@ -4981,7 +4981,7 @@ test('recap: plurals, possessives, epithets, common nouns and acronyms are no ma
   const page = `== Season 1 ==\n${ep(1, 'Loki escapes the Time-Keepers and the void. The TVA arrests him, and he joins the Bureau '
     + 'of Lost Time with Marian, Martin and Carol. Ana is rushed to the ER. Cleon determines to win a victory. '
     + 'Ana finds Bo in an investigation. The Time Variance Authority watches. Bo finds brutal intruders. Valkyries hunt '
-    + 'the witches of the Salt and Sand Society.')}`;
+    + 'the witches of the Salt and Sand Society. The CIA watches Elm St and Bo.')}`;
   globalThis.fetch = async (url) => {
     const u = new URL(url);
     if (u.pathname === '/3/tv/7') return Response.json({ name: 'Show', first_air_date: '2021-01-01', number_of_seasons: 1, external_ids: { wikidata_id: 'Q7' } });
@@ -5001,7 +5001,8 @@ test('recap: plurals, possessives, epithets, common nouns and acronyms are no ma
   for (const fine of ['Tensions grow as the God of Mischief meets other Lokis.', 'Rescued, Loki’s ally faces the Keeper in the Void.',
     'Along the way the Cleons fall.', 'Determined, Ana goes.', 'The TVA agents hold him, the BLT watches.',
     'Agents of the Time Variance Authority wait.', 'The King in the North and the Queen from the South wait.',
-    'Ana meets Dr. Martin.', 'The TVA arrests the Lord of Time.', 'The SSS hunts a Valkyrie and a Witch.']) {
+    'Ana meets Dr. Martin.', 'The TVA arrests the Lord of Time.', 'The SSS hunts a Valkyrie and a Witch.',
+    'The Central Intelligence Agency watches.', 'Ana reaches Elm St. They wait.']) {
     const res = await ask(fine);
     assert.deepEqual(await res.json(), { text: tale(fine) }, fine);
     assert.equal(e.AI.calls.length, 1, `nothing taken for a made-up name: ${fine}`);
@@ -5012,7 +5013,8 @@ test('recap: plurals, possessives, epithets, common nouns and acronyms are no ma
     ['The FBI and the AI wait for Ana.', 'FBI, AI'], ['Ana meets Dr. Kelly.', 'Kelly'], ['Mr. Zed meets Ana.', 'Zed'],
     ['Emily Rose kills Bo.', 'Emily, Rose'], ['Thor, Vision and Alfred arrive.', 'Thor, Vision, Alfred'],
     ['Thor Vision and Alfred arrive.', 'Thor, Vision, Alfred'], ['Father from Boston waits.', 'Boston'],
-    ['Ana and the FBI wait.', 'FBI'], ['The Witchers wait.', 'Witchers']]) {
+    ['Ana and the FBI wait.', 'FBI'], ['The Witchers wait.', 'Witchers'],
+    ['Ana reaches Elm St. Zed waits.', 'Zed']]) {
     assert.equal((await ask(made)).status, 502, made);
     assert.equal(e.AI.calls[1].messages[0].content.split('leave them out: ')[1], `${left}.`, made);
   }
