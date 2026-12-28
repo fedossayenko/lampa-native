@@ -1312,7 +1312,11 @@ const UNIT = { K: 1e3, M: 1e6, G: 1e9, T: 1e12 };
 const RIP = /(\bb|blu-?ray|dcp|web|bd|br|dvd|hd|tv|cam|ts|sat|dvb|vhs|ppv|dl|ld)[ ._-]?rip\b/i; // UHDRip, BRip, BluRayRip
 const WEB = /\bweb[ ._-]?dl\b|\b\d{3,4}p[ ._-]web\b|\bweb[ ._-]\d{3,4}p\b/i;
 const DISC = /blu-?ray[ ._-]?disc|full[ ._-]?blu-?ray|complete[ ._-]+(uhd[ ._-]+)?blu-?ray|\bbdmv\b|\bbd(25|50|66|100)\b|\.iso\b/i;
-const isDisc = (text, bytes, filename) => !/\.(mkv|mp4|avi|webm|mov)$/i.test(filename || '') && (DISC.test(text)
+// A disc's own stream files: Blu-ray's .m2ts (AVCHD's .mts), a DVD's .vob, an image. Media3 doesn't read BDAV's
+// 192-byte packets (DDD's own words: "Blu-ray .m2ts", PlayerFragment), so The Duchess's "BDRemux" (a lone 00001.m2ts,
+// 2026-12-23: no duration, four tries) didn't play. Not .ts: a plain MPEG-TS plays (Media3's TsExtractor).
+const DISC_FILE = /\.(m2ts|mts|vob|iso)$/i;
+const isDisc = (text, bytes, filename) => DISC_FILE.test(filename || '') || !/\.(mkv|mp4|avi|webm|mov)$/i.test(filename || '') && (DISC.test(text)
   || (bytes >= 15e9 && /\bblu-?ray\b/i.test(text) && /\b(avc|hevc|vc-?1|mpeg-?2)\b/i.test(text)
     && !/remux|x26[45]/i.test(text) && !WEB.test(text) && !RIP.test(text)));
 // Cinema masters don't play on the stick either: a DCP (JPEG 2000) or a ProRes .mov (Zootopia 2's 182.3 GB "DCP,
@@ -1328,7 +1332,12 @@ const isCinema = (text, bytes, filename = '') => !/\.(mkv|mp4|avi|webm)$/i.test(
   && (CINEMA.test(text) || (/\bdcp\b/i.test(text) && (bytes >= 30e9 || !bytes) && !ENCODED.test(text) && !WEB.test(text) && !RIP.test(text)
     && !/\b\d{3,4}p\b/i.test(text)) // a master says 2K/4K, an encode 1080p/2160p
     || (/\.(mov|mxf)$/i.test(filename) && /\bdci\b/i.test(text)));
-const unplayable = (text, bytes, filename) => isCinema(text, bytes, filename) || isDisc(text, bytes, filename);
+// 3D releases: both eyes in one frame (over-under, side by side), which a 2D screen shows squashed and doubled (The House
+// of Magic, 2026-12-13: two of them dropped in seconds). Only a stereo layout named counts: "3D" alone is also a title's
+// ("Step Up 3D", "Кот Гром … в 3Д" has a 2D release too); the short tags only in capitals ("ou" is French for "or").
+const STEREO = /\bhalf[ ._-]?(ou|sbs)\b|\bfull[ ._-]?(ou|sbs)\b|over[ ._-]?under|side[ ._-]?by[ ._-]?side|стереопар|\b3d[ ._-]video\b|\bbd3d\b|anaglyph|анаглиф/i;
+const is3D = (text) => STEREO.test(text) || /\b(H?SBS|H?OU)\b/.test(text);
+const unplayable = (text, bytes, filename) => isCinema(text, bytes, filename) || isDisc(text, bytes, filename) || is3D(text);
 
 // Torrentio marks audio languages with country flags (🇬🇧 for English); no flags = an English release.
 function languagesOf(line) {
@@ -1610,8 +1619,10 @@ async function sources(request, env, ctx, kind, imdb, season, episode) {
     const bytes = sizeBytes(size);
     const release = `${lines[0]} ${filename || ''}`; // not st.name: Torrentio's label ("1440p" for a 2K master)
     const cinema = isCinema(release, bytes, filename);
-    const disc = cinema || isDisc(release, bytes, filename); // sorted last: neither plays
-    const badges = [cinema ? 'Cinema' : disc ? 'Disc' : null, ...BADGES.map((group) => group.find(([, re]) => re.test(text))?.[0])]
+    const whole = !cinema && isDisc(release, bytes, filename);
+    const stereo = !cinema && !whole && is3D(release);
+    const disc = cinema || whole || stereo; // sorted last: none of them plays here
+    const badges = [cinema ? 'Cinema' : whole ? 'Disc' : stereo ? '3D' : null, ...BADGES.map((group) => group.find(([, re]) => re.test(text))?.[0])]
       .filter(Boolean);
     all.push({
       bytes,
@@ -1625,8 +1636,14 @@ async function sources(request, env, ctx, kind, imdb, season, episode) {
   // MaxVol that day (~0.7-2 s) isn't waited for past 300 ms, it goes on (waitUntil) and the next list carries it
   const mv = env.DB ? maxvolOf(env, imdb).catch(() => ({})) : Promise.resolve({});
   if (ctx) ctx.waitUntil(mv);
-  const [audioOf, maxvol] = await Promise.all([audioKnown(env, all.map(({ row }) => row[0])),
-    Promise.race([mv, new Promise((done) => setTimeout(() => done({}), 300))])]);
+  const [audioOf, maxvol, discs] = await Promise.all([audioKnown(env, all.map(({ row }) => row[0])),
+    Promise.race([mv, new Promise((done) => setTimeout(() => done({}), 300))]), discsKnown(env, all.map(({ row }) => row[0]))]);
+  // a disc only Play could tell (its name didn't): last and badged from then on
+  for (const r of all) {
+    if (r.disc || !discs.has(r.row[0])) continue;
+    r.disc = true;
+    r.row[3] = ['Disc', ...r.row[3]];
+  }
   // read first; a file that couldn't be read ([]) leaves MaxVol's
   for (const { row, named } of all) {
     row[7] = heardLanguages(audioOf.get(row[0])?.length ? audioOf.get(row[0]) : maxvol[row[0]], row[7]);
@@ -1795,6 +1812,12 @@ async function play(request, env, ctx, hash) {
       return new Response(JSON.stringify({ progress: got.progress }), {
         status: 202, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...corsHeaders(request) },
       });
+    }
+    // A disc's stream (a "BDRemux" that is a lone 00001.m2ts: its name never said, Torrentio gives no file name): told
+    // now, not after DDD fails on it, and kept, so its list shows it as a Disc from then on
+    if (DISC_FILE.test(String(got.file.short_name || got.file.name || ''))) {
+      await env.DB?.prepare('INSERT OR REPLACE INTO discs (hash, t) VALUES (?, ?)').bind(hash, Date.now()).run().catch(() => {});
+      return corsError(request, 'It\'s a Blu-ray or DVD disc\'s stream: the TV can\'t play it. Pick another release.', 422);
     }
     // its audio for the source chips, with the link in hand: no TorBox add spent on it
     // (in a call of its own when it can: up to 24 range reads and the frame walks on top of Play's work could pass the
@@ -1987,6 +2010,18 @@ async function rememberAudio(env, hash, link, once = false) {
   } catch (e) {
     console.log('audio', hash, String(e));
     return null;
+  }
+}
+
+// The rows Play found to be a disc's stream (playDisc): their hashes (none without the table).
+async function discsKnown(env, hashes) {
+  if (!env.DB || !hashes.length) return new Set();
+  try {
+    const { results } = await env.DB.prepare('SELECT hash FROM discs WHERE hash IN (SELECT value FROM json_each(?))')
+      .bind(JSON.stringify(hashes)).all();
+    return new Set(results.map((r) => r.hash));
+  } catch {
+    return new Set(); // no table yet (audio.sql not applied)
   }
 }
 

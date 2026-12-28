@@ -125,6 +125,10 @@ class SourcesTest {
         Sources.Source cinema = new Sources.Source("c", 0, "Film.DCP.mov", List.of("Cinema"), "182 GB", 9, "x", List.of("RU"), 1, null, null);
         assert Sources.best(List.of(cinema, cached)) == cached; // Zootopia 2's DCP master was picked biggest-first
         assert Kids.pick(List.of(cinema, cached), "c") == cached; // nor when it is the one remembered
+        Sources.Source stereo = new Sources.Source("s", 0, "TheHouseOfMagic(2013)3D-halfOU.mkv", List.of("3D", "1080p"), "30 GB",
+            9, "x", List.of("RU"), 1, null, null);
+        assert Sources.best(List.of(stereo, cached)) == cached : "The House of Magic's 3D releases were tried first";
+        assert Kids.pick(List.of(stereo, cached), "s") == cached && !Sources.autoplays(stereo, true, "s");
         assert !Sources.readsAudio(cinema, false, "", 3); // no MKV or MP4 in it to read
         assert !Sources.autoplays(cinema, true, "c") && !Sources.autoplays(disc, true, "a") && Sources.autoplays(cached, true, cached.hash())
             && !Sources.autoplays(cached, false, cached.hash());
@@ -157,9 +161,9 @@ class SourcesTest {
     }
 
     void testFound() {
-        assert Sources.found(12).equals("12 found · biggest first, Disc and Cinema last") : Sources.found(12);
-        assert Sources.found(100).equals("100 found · biggest first, Disc and Cinema last");
-        assert Sources.found(340).equals("340 found · the biggest 100, Disc and Cinema last") : Sources.found(340);
+        assert Sources.found(12).equals("12 found · biggest first, Disc, Cinema, 3D last") : Sources.found(12);
+        assert Sources.found(100).equals("100 found · biggest first, Disc, Cinema, 3D last");
+        assert Sources.found(340).equals("340 found · the biggest 100, Disc, Cinema, 3D last") : Sources.found(340);
     }
 
     // Read audio (the worker's /audio, or a /streams row's 10th field): Dune: Part Two's remux and Wakanda Forever's

@@ -250,10 +250,10 @@ final class Sources {
         return !streams.isEmpty() && streams.stream().allMatch(s -> s.cached() == -1);
     }
 
-    // The list's head after the title: "12 found · biggest first, Disc and Cinema last" (those don't play here);
+    // The list's head after the title: "12 found · biggest first, Disc, Cinema, 3D last" (those don't play here);
     // past LISTED, how many of them the list has.
     static String found(int total) {
-        return total + " found · " + (total > LISTED ? "the biggest " + LISTED : "biggest first") + ", Disc and Cinema last";
+        return total + " found · " + (total > LISTED ? "the biggest " + LISTED : "biggest first") + ", Disc, Cinema, 3D last";
     }
 
     // Continue's autoplay: the release remembered, unless it can't play (a master tried once isn't tried again).
@@ -261,9 +261,10 @@ final class Sources {
         return autoplay && plays(s) && s.hash().equals(prefer);
     }
 
-    // Not a whole disc nor a cinema master (DCP, ProRes): the worker's badges for what the stick can't play.
+    // Not a whole disc nor a cinema master (DCP, ProRes), nor 3D (both eyes in one frame): the worker's badges for what
+    // the stick can't play.
     static boolean plays(Source s) {
-        return !s.badges().contains("Disc") && !s.badges().contains("Cinema");
+        return !s.badges().contains("Disc") && !s.badges().contains("Cinema") && !s.badges().contains("3D");
     }
 
     private static final List<String> PICTURE = List.of("4K", "1080p", "720p", "DV", "HDR", "HDR10+", "REMUX");

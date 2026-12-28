@@ -627,6 +627,40 @@ test('masters and discs: a rip or a WEB-DL from a DCP plays; "Trip" is a title; 
   }
 });
 
+// A disc's stream file (.m2ts, .mts, .vob, .iso: Media3 reads none) is a Disc whatever the name; a 3D release (a stereo
+// layout named) is last, badged "3D". Real names from The Duchess's and The House of Magic's lists (2026-12).
+test('disc files and 3D: an .m2ts or a .vob is a Disc, a .ts isn\'t; OU/halfOU/SBS are "3D", "3D" in a title alone isn\'t', async () => {
+  const row = (title, filename, i) => ({ name: 'Torrentio\n1080p', title: `${title}\n👤 1 💾 ${30 - i} GB ⚙️ x`,
+    infoHash: hash(200 + i), behaviorHints: { filename } });
+  const cases = [
+    ['Герцогиня / The Duchess [2008 BDRemux 1080p]', '00001.m2ts', 'Disc'],
+    ['Movie.2010.AVCHD.1080i', 'STREAM/00000.MTS', 'Disc'],
+    ['Movie.1999.DVD5', 'VTS_01_1.VOB', 'Disc'],
+    ['Movie.2023.1080p.HDTV.ts', 'Movie.2023.1080p.HDTV.ts', undefined], // a plain MPEG-TS plays
+    ['Movie.2023.Parts.1080p', 'Movie.2023.Parts.1080p.mkv', undefined], // "ts" inside a name
+    ['Кот Гром и заколдованный дом в 3Д / The House of Magic 3D [2013, BDRip, 1080p] OverUnder / Вертикальная стереопара',
+      'TheHouseOfMagic.Rip by SeRoGa00.mkv', '3D'],
+    ['Кот Гром и заколдованный дом / The House of Magic (2013) BDRip 1080p от Ash61 | 3D-Video | halfOU | Лицензия',
+      'TheHouseOfMagic(2013)3D-halfOU(Ash61)R5.mkv', '3D'],
+    ['Avatar.2009.1080p.3D.HSBS.BluRay.x264', undefined, '3D'],
+    ['Gravity.2013.3D.1080p.BluRay.Half-SBS.DTS.x264', undefined, '3D'],
+    ['Кот Гром и заколдованный дом / The House of Magic (2013) BDRip 1080p от Leonardo and Scarabey | Лицензия',
+      'The House of Magic.2013.1080p.BluRay.x264-LEONARDO_[scarabey.org].mkv', undefined],
+    ['Step.Up.3D.2010.1080p.BluRay.x264-GRP', 'Step.Up.3D.2010.1080p.BluRay.x264-GRP.mkv', undefined], // the title's 3D
+    ['Tout ou rien (2020) 1080p WEB-DL', 'Tout.ou.rien.2020.1080p.mkv', undefined], // French "or"
+  ];
+  for (const [i, [title, filename, badge]] of cases.entries()) {
+    tmdbAnswers({ '/stream/movie/tt1.json': { streams: [row(title, filename, i)] } });
+    const [r] = (await (await streams('movie/tt1', env)).json()).streams;
+    assert.equal(['Disc', '3D'].includes(r[3][0]) ? r[3][0] : undefined, badge, title);
+  }
+  tmdbAnswers({ '/stream/movie/tt1.json': { streams: cases.map(([title, filename], i) => row(title, filename, i)) } });
+  const all = [...(await (await streams('movie/tt1', env)).json()).streams,
+    ...(await (await streams('movie/tt1?from=6', env)).json()).streams];
+  assert.deepEqual(all.map((r) => ['Disc', '3D'].includes(r[3][0])), [...Array(5).fill(false), ...Array(7).fill(true)],
+    'the ones that play first, whatever their size');
+});
+
 // Play: a TorBox link for one file of a torrent, for DDD. Only with the stick's token: the route adds torrents to
 // the TorBox account and hands out its download links.
 const playEnv = { ...streamsEnv, PLAY_TOKEN: 'stick-token' };
@@ -3668,6 +3702,23 @@ test('plays: an older app (no card) gets its card from the first report; a probe
   await postTimeline(e, [{ hash: '55', time: 700, duration: 7000, percent: 10, card: 'movie_155' }]);
   assert.deepEqual(e.DB.raw.prepare('SELECT tl, card, title, release, time FROM play_log').all().map((r) => ({ ...r })),
     [{ tl: '55', card: 'movie_155', title: null, release: null, time: 700 }]);
+});
+
+test('play: a release whose file is a disc\'s stream (a "BDRemux" that is a lone 00001.m2ts) is refused, and a Disc after', async () => {
+  const e = tlEnv();
+  const duchess = 'Герцогиня / The Duchess [2008 BDRemux 1080p]'; // Torrentio gives no file name: the name can't tell
+  torbox({ ...ready, 'mylist?id': { success: true, data: { ...pack, name: duchess,
+    files: [{ id: 0, name: 'The Duchess/00001.m2ts', short_name: '00001.m2ts', size: 3.4e10 }] } },
+  '/stream/movie/tt1.json': { streams: [{ name: 'Torrentio\n1080p', title: `${duchess}\n👤 3 💾 33.95 GB ⚙️ Rutracker`, infoHash: H },
+    { name: 'Torrentio\n720p', title: 'Герцогиня / The Duchess [2008 BDRip 720p]\n👤 4 💾 4.94 GB ⚙️ Rutracker', infoHash: hash(1),
+      behaviorHints: { filename: 'Gercoginja.2008.D.BDRip.720p.mkv' } }] } });
+  const before = (await (await streams('movie/tt1', { ...playEnv, DB: e.DB })).json()).streams;
+  assert.deepEqual(before.map((r) => [r[0], r[3][0]]), [[H, '1080p'], [hash(1), '720p']], 'biggest first: Play picked it');
+  const res = await worker.fetch(new Request(`https://w/play/${H}?file=-1&tl=5&card=movie_12&title=The%20Duchess`, { headers: stick }), e);
+  assert.equal(res.status, 422);
+  assert.match(await res.text(), /disc's stream: the TV can't play it/);
+  const after = (await (await streams('movie/tt1', { ...playEnv, DB: e.DB })).json()).streams;
+  assert.deepEqual(after.map((r) => [r[0], r[3][0]]), [[hash(1), '720p'], [H, 'Disc']], 'last, a Disc');
 });
 
 // Your <year>: the timeline's points, the play log and CUB's history of the year, TMDB's genres and directors once.

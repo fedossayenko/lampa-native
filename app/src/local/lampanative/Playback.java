@@ -124,7 +124,8 @@ final class Playback extends Main.Part {
                     return;
                 }
                 message = l.message();
-                if (a.code() == 202) m.sourcesScreen.downloading(f.imdb()); // its list: past the HTTP cache a while
+                // its list: past the HTTP cache a while (422: a disc's stream, which the next list shows as a Disc)
+                if (a.code() == 202 || a.code() == 422) m.sourcesScreen.downloading(f.imdb());
                 Log.w(Main.TAG, "play " + hash + ": HTTP " + a.code() + " " + message); // the code: here, not on screen
             } catch (Exception e) {
                 Log.w(Main.TAG, "play " + hash, e);

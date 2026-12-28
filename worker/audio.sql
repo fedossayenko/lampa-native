@@ -25,3 +25,7 @@ CREATE TABLE IF NOT EXISTS maxvol (
   tracks TEXT NOT NULL,  -- JSON {hash: [[lang, codec, channels, atmos 0/1, name], ...]} from its ffprobe; {} = none
   t INTEGER NOT NULL     -- asked at (ms): a day kept, an hour when {}
 );
+CREATE TABLE IF NOT EXISTS discs (
+  hash TEXT PRIMARY KEY, -- a release whose file Play found to be a disc's stream (.m2ts, .vob, .iso) though its name
+  t INTEGER NOT NULL     -- didn't say: its source rows are a Disc from then on (ms)
+);
