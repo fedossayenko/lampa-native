@@ -854,9 +854,18 @@ public class Main extends Activity {
     }
 
     Answer ask(String path, byte[] body, String type) throws IOException {
+        return ask(path, body, type, null);
+    }
+
+    // The same with the CUB sign-in when one is given (/voice/find's themes read the account's candidates).
+    Answer ask(String path, byte[] json, Cub.Account cub) throws IOException {
+        return ask(path, json, "application/json", cub);
+    }
+
+    Answer ask(String path, byte[] body, String type, Cub.Account cub) throws IOException {
         token(); // read again after a refusal, or a missing one is told here (open() sends it)
         HttpURLConnection c = open(Home.worker + path, 30000); // TorBox can take a while
-        Answer a = send(c, body, type);
+        Answer a = send(cub == null ? c : withCub(c, cub), body, type);
         if (a.code() == 401 || a.code() == 403) Net.token = null; // set up again: read the file next time
         return a;
     }
@@ -961,7 +970,7 @@ public class Main extends Activity {
             if (film.imdb().isEmpty()) return null;
             Sources.Page p = Sources.parse(new String(sourcesScreen.streams(film.imdb(), x.season(), x.episode(), langs, 0),
                 StandardCharsets.UTF_8));
-            if (Sources.best(p) == null) return null;
+            if (Sources.best(p, playback.discs) == null) return null;
             SpannableStringBuilder cached = new SpannableStringBuilder(Sources.BOLT + " Cached");
             cached.setSpan(new Ui.Tint(Home.GREEN, 0xff0a7d3e), 0, cached.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             return cached;
@@ -1082,7 +1091,7 @@ public class Main extends Activity {
                 if (series || f.imdb().isEmpty()) return;
                 Sources.Page p = Sources.parse(new String(sourcesScreen.streams(f.imdb(), 0, 0, langs(), 0),
                     StandardCharsets.UTF_8));
-                Sources.Source s = Sources.best(p);
+                Sources.Source s = Sources.best(p, playback.discs);
                 ui.post(() -> {
                     if (overlay != panel) return;
                     if (picks) {

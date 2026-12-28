@@ -85,7 +85,7 @@ final class VoiceSearch extends Main.Part {
                 if (!text.isEmpty()) {
                     String t = text;
                     m.ui.post(() -> s.heard(ask, t));
-                    found = find(text, taste);
+                    found = find(text, taste, null);
                 }
             } catch (Exception e) {
                 Log.w(Main.TAG, "voice", e);
@@ -107,7 +107,7 @@ final class VoiceSearch extends Main.Part {
         m.async(() -> {
             Voice.Answer found = null;
             try {
-                found = find(text, taste);
+                found = find(text, taste, theme.label());
             } catch (Exception e) {
                 Log.w(Main.TAG, "theme", e);
             }
@@ -117,7 +117,8 @@ final class VoiceSearch extends Main.Part {
     }
 
     // Claude Code's understanding (or the worker's model's), found on TMDB; null when the worker didn't answer.
-    Voice.Answer find(String text, Future<String> tasteAsked) throws IOException, JSONException {
+    // theme: a Tonight theme's label, null for a spoken request (Voice.findBody).
+    Voice.Answer find(String text, Future<String> tasteAsked, String theme) throws IOException, JSONException {
         String taste = null;
         try {
             taste = tasteAsked.get(4, TimeUnit.SECONDS); // beside the hearing, or once a screen: rarely waited for
@@ -125,7 +126,9 @@ final class VoiceSearch extends Main.Part {
             Log.w(Main.TAG, "voice: no taste", e);
         }
         if (taste == null) taste = ""; // failed: asked without
-        Answer f = m.ask("/voice/find", Voice.findBody(text, understand(text, taste), taste).getBytes(StandardCharsets.UTF_8));
+        byte[] body = Voice.findBody(text, understand(text, taste), taste, theme).getBytes(StandardCharsets.UTF_8);
+        // a theme with the CUB sign-in: the worker picks from that account's candidates without the graded ones
+        Answer f = m.ask("/voice/find", body, theme == null ? null : m.account());
         return f.code() == 200 ? Voice.parse(f.body()) : null;
     }
 

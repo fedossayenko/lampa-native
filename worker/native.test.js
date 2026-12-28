@@ -627,6 +627,46 @@ test('masters and discs: a rip or a WEB-DL from a DCP plays; "Trip" is a title; 
   }
 });
 
+// A disc's stream file (.m2ts, .mts, .vob, .iso: Media3 reads none) is a Disc whatever the name; a 3D release (a stereo
+// layout named) is last, badged "3D". Real names from The Duchess's and The House of Magic's lists (2026-12).
+test('disc files and 3D: an .m2ts or a .vob is a Disc, a .ts isn\'t; halfOU/HSBS are "3D", OU/SBS/side by side only beside a 3D, "3D" in a title alone isn\'t', async () => {
+  const row = (title, filename, i) => ({ name: 'Torrentio\n1080p', title: `${title}\n👤 1 💾 ${30 - i} GB ⚙️ x`,
+    infoHash: hash(200 + i), behaviorHints: { filename } });
+  const cases = [
+    ['Герцогиня / The Duchess [2008 BDRemux 1080p]', '00001.m2ts', 'Disc'],
+    ['Movie.2010.AVCHD.1080i', 'STREAM/00000.MTS', 'Disc'],
+    ['Movie.1999.DVD5', 'VTS_01_1.VOB', 'Disc'],
+    ['Movie.2023.1080p.HDTV.ts', 'Movie.2023.1080p.HDTV.ts', undefined], // a plain MPEG-TS plays
+    ['Movie.2023.Parts.1080p', 'Movie.2023.Parts.1080p.mkv', undefined], // "ts" inside a name
+    ['Кот Гром и заколдованный дом в 3Д / The House of Magic 3D [2013, BDRip, 1080p] OverUnder / Вертикальная стереопара',
+      'TheHouseOfMagic.Rip by SeRoGa00.mkv', '3D'],
+    ['Кот Гром и заколдованный дом / The House of Magic (2013) BDRip 1080p от Ash61 | 3D-Video | halfOU | Лицензия',
+      'TheHouseOfMagic(2013)3D-halfOU(Ash61)R5.mkv', '3D'],
+    ['Avatar.2009.1080p.3D.HSBS.BluRay.x264', undefined, '3D'],
+    ['Gravity.2013.3D.1080p.BluRay.Half-SBS.DTS.x264', undefined, '3D'],
+    ['Кот Гром и заколдованный дом / The House of Magic (2013) BDRip 1080p от Leonardo and Scarabey | Лицензия',
+      'The House of Magic.2013.1080p.BluRay.x264-LEONARDO_[scarabey.org].mkv', undefined],
+    ['Step.Up.3D.2010.1080p.BluRay.x264-GRP', 'Step.Up.3D.2010.1080p.BluRay.x264-GRP.mkv', undefined], // the title's 3D
+    ['Tout ou rien (2020) 1080p WEB-DL', 'Tout.ou.rien.2020.1080p.mkv', undefined], // French "or"
+    // the ambiguous layouts: only with a 3D beside them
+    ['TOUT OU RIEN (2020) 1080p WEB-DL', undefined, undefined],
+    ['Side by Side (2012) 1080p WEB-DL', 'Side.by.Side.2012.1080p.WEB-DL.mkv', undefined], // a documentary
+    ['Show.S01E01.1080p.SBS.WEB-DL', 'Show.S01E01.1080p.SBS.WEB-DL.mkv', undefined], // Korea's SBS
+    ['Movie.2012.3D.SBS.1080p.BluRay.x264', undefined, '3D'],
+    ['Фильм / Movie (2012) 3Д Over-Under 1080p', undefined, '3D'],
+  ];
+  for (const [i, [title, filename, badge]] of cases.entries()) {
+    tmdbAnswers({ '/stream/movie/tt1.json': { streams: [row(title, filename, i)] } });
+    const [r] = (await (await streams('movie/tt1', env)).json()).streams;
+    assert.equal(['Disc', '3D'].includes(r[3][0]) ? r[3][0] : undefined, badge, title);
+  }
+  tmdbAnswers({ '/stream/movie/tt1.json': { streams: cases.map(([title, filename], i) => row(title, filename, i)) } });
+  const all = [...(await (await streams('movie/tt1', env)).json()).streams,
+    ...(await (await streams('movie/tt1?from=6', env)).json()).streams];
+  assert.deepEqual(all.map((r) => ['Disc', '3D'].includes(r[3][0])), [...Array(8).fill(false), ...Array(9).fill(true)],
+    'the ones that play first, whatever their size');
+});
+
 // Play: a TorBox link for one file of a torrent, for DDD. Only with the stick's token: the route adds torrents to
 // the TorBox account and hands out its download links.
 const playEnv = { ...streamsEnv, PLAY_TOKEN: 'stick-token' };
@@ -1358,7 +1398,7 @@ test('cron other hours: For you from TMDB recommendations of graded films, ranke
     movie_3: { g: -1, t: 3 }, movie_4: { g: 0, t: 4 }, movie_12: { g: 1, t: 5, card: { title: 'Heat' } }, movie_20: { g: 'skip', t: 6 } } };
   const e = { ...mineEnv(), GRADES: { list: async () => ({ keys: [{ name: '42:7' }] }), get: async (k) => grades[k] ?? null } };
   const rec = (id, votes = 500, rating = 7, genres = []) => ({ id, title: `R${id}`, poster_path: '/p.jpg', vote_count: votes,
-    vote_average: rating, genre_ids: genres });
+    vote_average: rating, genre_ids: genres, release_date: '2020-01-01' });
   const recs = {
     1: [rec(10), rec(11), rec(12), rec(13, 100), rec(14, 500, 5), rec(15, 500, 7, [16])],
     2: [rec(11), rec(16)],
@@ -1369,7 +1409,7 @@ test('cron other hours: For you from TMDB recommendations of graded films, ranke
   globalThis.fetch = async (url) => {
     const u = new URL(url);
     const r = u.pathname.match(/\/3\/movie\/(\d+)$/);
-    if (r && u.searchParams.get('append_to_response') === 'recommendations') { // a seed: its details, its recommendations
+    if (r && u.searchParams.get('append_to_response')?.startsWith('recommendations')) { // a seed: its details, its recommendations
       asks++;
       return new Response(JSON.stringify({ id: Number(r[1]), title: { 1: 'Up', 12: 'Heat' }[r[1]] || `S${r[1]}`,
         recommendations: { results: recs[r[1]] || [] } }));
@@ -2821,7 +2861,7 @@ test('cron For you: the recommendations and the cards missing from the index tog
   globalThis.fetch = async (url) => {
     const u = new URL(url);
     calls++;
-    if (u.searchParams.get('append_to_response') === 'recommendations') { // 30 each, none in the title index
+    if (u.searchParams.get('append_to_response')?.startsWith('recommendations')) { // 30 each, none in the title index
       const n = Number(u.pathname.split('/')[3]);
       return new Response(JSON.stringify({ title: 'S', recommendations: { results: Array.from({ length: 30 }, (_, i) => ({
         id: 1000 + n * 30 + i, title: 'R', poster_path: '/p.jpg', vote_count: 500, vote_average: 7, genre_ids: [] })) } }));
@@ -2842,7 +2882,7 @@ test('cron For you: rows from before names are asked again after new seeds, NAME
   const asked = [];
   globalThis.fetch = async (url) => {
     const u = new URL(url);
-    if (u.searchParams.get('append_to_response') === 'recommendations') asked.push(u.pathname.split('/')[3]);
+    if (u.searchParams.get('append_to_response')?.startsWith('recommendations')) asked.push(u.pathname.split('/')[3]);
     else if (u.pathname.startsWith('/3/movie/')) return new Response('{}', { status: 404 }); // cards: none needed here
     return new Response(JSON.stringify({ title: 'S', recommendations: { results: [] } }));
   };
@@ -3623,7 +3663,8 @@ test('plays: Play logs the title, the release and its file; reports move it on; 
   const res = await worker.fetch(new Request(`https://w/play/${H}?file=1&name=Show.S01E02.mkv&tl=77&card=tv_5&title=Show&s=1&e=2`,
     { headers: stick }), e);
   assert.equal(res.status, 200);
-  const logged = () => e.DB.raw.prepare('SELECT * FROM play_log ORDER BY id').all().map(({ id, t, updated, ...r }) => r);
+  const logged = () => e.DB.raw.prepare('SELECT * FROM play_log ORDER BY id').all()
+    .map(({ id, t, updated, audio, lang, sub, speed, error, ...r }) => r); // what DDD played: its own test
   assert.deepEqual(logged(), [{ tl: '77', card: 'tv_5', title: 'Show', season: 1, episode: 2, hash: H,
     release: 'Show.S01.1080p.WEB-DL', file: 'Show.S01E02.mkv', start: 600, time: null, duration: null, percent: null, end_by: null }]);
   await postTimeline(e, [{ hash: '77', time: 900, duration: 3000, percent: 30, card: 'tv_5', season: 1, episode: 2 }]);
@@ -3655,6 +3696,10 @@ test('plays: a rewatch of a finished film starts at 0 (as DDD does), so its hour
   await worker.fetch(new Request(`https://w/play/${H}?file=1&tl=62&card=movie_156`, { headers: stick }), e);
   assert.deepEqual(e.DB.raw.prepare('SELECT tl, start FROM play_log ORDER BY tl').all().map((r) => [r.tl, r.start]),
     [['61', 0], ['62', 1000]]);
+  // Resume at … near the end (the app's &from=): DDD starts there, and so does the row
+  await postTimeline(e, [{ hash: '63', time: 7310, duration: 7941, percent: 92, card: 'movie_157' }]);
+  await worker.fetch(new Request(`https://w/play/${H}?file=1&tl=63&card=movie_157&from=7310`, { headers: stick }), e);
+  assert.equal(e.DB.raw.prepare("SELECT start FROM play_log WHERE tl = '63'").get().start, 7310);
 });
 
 test('plays: an older app (no card) gets its card from the first report; a probe or a link not ready logs nothing', async () => {
@@ -3668,6 +3713,114 @@ test('plays: an older app (no card) gets its card from the first report; a probe
   await postTimeline(e, [{ hash: '55', time: 700, duration: 7000, percent: 10, card: 'movie_155' }]);
   assert.deepEqual(e.DB.raw.prepare('SELECT tl, card, title, release, time FROM play_log').all().map((r) => ({ ...r })),
     [{ tl: '55', card: 'movie_155', title: null, release: null, time: 700 }]);
+});
+
+test('play: a release whose file is a disc\'s stream (a "BDRemux" that is a lone 00001.m2ts) is refused, and a Disc after', async () => {
+  const e = tlEnv();
+  const duchess = 'Герцогиня / The Duchess [2008 BDRemux 1080p]'; // Torrentio gives no file name: the name can't tell
+  torbox({ ...ready, 'mylist?id': { success: true, data: { ...pack, name: duchess,
+    files: [{ id: 0, name: 'The Duchess/00001.m2ts', short_name: '00001.m2ts', size: 3.4e10 }] } },
+  '/stream/movie/tt1.json': { streams: [{ name: 'Torrentio\n1080p', title: `${duchess}\n👤 3 💾 33.95 GB ⚙️ Rutracker`, infoHash: H },
+    { name: 'Torrentio\n720p', title: 'Герцогиня / The Duchess [2008 BDRip 720p]\n👤 4 💾 4.94 GB ⚙️ Rutracker', infoHash: hash(1),
+      behaviorHints: { filename: 'Gercoginja.2008.D.BDRip.720p.mkv' } }] } });
+  const before = (await (await streams('movie/tt1', { ...playEnv, DB: e.DB })).json()).streams;
+  assert.deepEqual(before.map((r) => [r[0], r[3][0]]), [[H, '1080p'], [hash(1), '720p']], 'biggest first: Play picked it');
+  const res = await worker.fetch(new Request(`https://w/play/${H}?file=-1&tl=5&card=movie_12&title=The%20Duchess`, { headers: stick }), e);
+  assert.equal(res.status, 422);
+  assert.match(await res.text(), /disc's stream: the TV can't play it/);
+  const after = (await (await streams('movie/tt1', { ...playEnv, DB: e.DB })).json()).streams;
+  assert.deepEqual(after.map((r) => [r[0], r[3][0]]), [[hash(1), '720p'], [H, 'Disc']], 'last, a Disc');
+});
+
+test('play: a disc torrent with a sample.mkv beside its .m2ts is still a Disc (a sample isn\'t a film)', async () => {
+  const e = tlEnv();
+  torbox({ ...ready, 'mylist?id': { success: true, data: { ...pack, name: 'Movie.2008.BDRemux.1080p',
+    files: [{ id: 0, name: 'Movie/BDMV/STREAM/00001.m2ts', short_name: '00001.m2ts', size: 3e10 },
+      { id: 1, name: 'Movie/sample.mkv', short_name: 'sample.mkv', size: 5e7 }] } } });
+  assert.equal((await worker.fetch(new Request(`https://w/play/${H}?file=-1&tl=7`, { headers: stick }), e)).status, 422);
+  assert.equal(e.DB.raw.prepare('SELECT COUNT(*) AS n FROM discs').get().n, 1);
+});
+
+test('play: a sample in a Sample/ folder doesn\'t count either; a DVD\'s .vob files (no video Play knows) are a Disc too', async () => {
+  const e = tlEnv();
+  const count = () => e.DB.raw.prepare('SELECT COUNT(*) AS n FROM discs').get().n;
+  torbox({ ...ready, 'mylist?id': { success: true, data: { ...pack, name: 'Movie.2008.BDRemux.1080p',
+    files: [{ id: 0, name: 'Movie/BDMV/STREAM/00001.m2ts', short_name: '00001.m2ts', size: 3e10 },
+      { id: 1, name: 'Movie/Sample/movie-grp.mkv', short_name: 'movie-grp.mkv', size: 5e7 }] } } });
+  assert.equal((await worker.fetch(new Request(`https://w/play/${H}?file=-1&tl=8`, { headers: stick }), e)).status, 422);
+  assert.equal(count(), 1, 'the Sample/ folder\'s .mkv isn\'t a film');
+  const dvd = 'cd'.repeat(20);
+  torbox({ ...ready, 'mylist?id': { success: true, data: { ...pack, name: 'Movie.1999.DVD9',
+    files: [{ id: 0, name: 'Movie/VIDEO_TS/VTS_01_1.VOB', short_name: 'VTS_01_1.VOB', size: 1e9 },
+      { id: 1, name: 'Movie/VIDEO_TS/VTS_01_2.VOB', short_name: 'VTS_01_2.VOB', size: 1e9 }] } } });
+  const res = await worker.fetch(new Request(`https://w/play/${dvd}?file=-1&tl=9`, { headers: stick }), e);
+  assert.equal(res.status, 422, 'not "No video in it.": the app keeps the refusal');
+  assert.match(await res.text(), /disc's stream/);
+  assert.equal(count(), 2);
+  assert.ok(!asked.some((u) => u.includes('requestdl')), 'no link asked for a disc');
+});
+
+test('play: an .m2ts title in a pack with .mkv titles is refused, but the pack\'s rows stay (no Disc)', async () => {
+  const e = tlEnv();
+  torbox({ ...ready, 'mylist?id': { success: true, data: { ...pack, name: 'Collection.2010-2014.1080p',
+    files: [{ id: 0, name: 'Collection/Film.One.2010/BDMV/STREAM/00001.m2ts', short_name: '00001.m2ts', size: 3e10 },
+      { id: 1, name: 'Collection/Film.Two.2014.1080p.mkv', short_name: 'Film.Two.2014.1080p.mkv', size: 8e9 }] } } });
+  const res = await worker.fetch(new Request(`https://w/play/${H}?file=0&name=00001.m2ts&tl=6`, { headers: stick }), e);
+  assert.equal(res.status, 422, 'that title still can\'t play');
+  assert.equal(e.DB.raw.prepare('SELECT COUNT(*) AS n FROM discs').get().n, 0, 'Film.Two plays: the torrent isn\'t a Disc');
+});
+
+test('plays: a failed start (no duration) logs how it ended and no point; the track played, the languages asked, subtitles, speed', async () => {
+  torbox(ready);
+  const e = tlEnv();
+  await postTimeline(e, [{ hash: '31', time: 900, duration: 7000, percent: 13, card: 'movie_9' }]); // an earlier point
+  await worker.fetch(new Request(`https://w/play/${H}?file=1&tl=31&card=movie_9&title=Film`, { headers: stick }), e);
+  assert.equal((await postTimeline(e, [{ hash: '31', log: true, card: 'movie_9', end: 'error', lang: 'ru,uk',
+    error: 'ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED' }])).status, 204);
+  const rows = () => e.DB.raw.prepare('SELECT time, end_by, audio, lang, sub, speed, error FROM play_log ORDER BY id').all()
+    .map((r) => ({ ...r }));
+  assert.deepEqual(rows(), [{ time: null, end_by: 'error', audio: null, lang: 'ru,uk', sub: null, speed: null,
+    error: 'ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED' }]);
+  const { timelines } = await (await getTimeline(e)).json();
+  assert.equal(timelines['31'].time, 900, 'the resume point stays');
+  // Lampa can't post a log-only one (it has no play log), nor a point without numbers
+  assert.equal((await postTimeline(e, [{ hash: '31', log: true }], lampa)).status, 400);
+  // an answer with what DDD played
+  await worker.fetch(new Request(`https://w/play/${H}?file=1&tl=31&card=movie_9&title=Film`, { headers: stick }), e);
+  await postTimeline(e, [{ hash: '31', time: 3000, duration: 7000, percent: 43, card: 'movie_9', end: 'user',
+    audio: 'Dub|ru|audio/ac3|6', lang: 'ru,uk', sub: 'off', speed: 1.25 }]);
+  assert.deepEqual(rows()[1], { time: 3000, end_by: 'user', audio: 'Dub|ru|audio/ac3|6', lang: 'ru,uk', sub: 'off', speed: 1.25,
+    error: null });
+  await postTimeline(e, [{ hash: '31', time: 3010, duration: 7000, percent: 43, audio: 'x\ny', speed: 99, error: '<b>' }]);
+  assert.equal(rows()[1].audio, 'Dub|ru|audio/ac3|6', 'a bad value is dropped, not kept over a good one');
+  const { plays } = await (await worker.fetch(new Request('https://w/plays?n=1', { headers: stick }), e)).json();
+  assert.equal(plays[0].audio, 'Dub|ru|audio/ac3|6');
+});
+
+test('plays: DDD going on to the next episode ends the one before with "next", not "no answer"', async () => {
+  torbox({ ...ready, 'mylist?id': { success: true, data: { ...pack, name: 'Show.S01.1080p.WEB-DL' } } });
+  const e = tlEnv();
+  await worker.fetch(new Request(`https://w/play/${H}?file=0&tl=41&card=tv_5&title=Show&s=1&e=1`, { headers: stick }), e);
+  await postTimeline(e, [{ hash: '41', time: 2900, duration: 3000, percent: 96, card: 'tv_5', season: 1, episode: 1 }]);
+  await postTimeline(e, [{ hash: '42', time: 30, duration: 3000, percent: 1, card: 'tv_5', season: 1, episode: 2 }]);
+  assert.deepEqual(e.DB.raw.prepare('SELECT tl, end_by FROM play_log ORDER BY id').all().map((r) => [r.tl, r.end_by]),
+    [['41', 'next'], ['42', null]]);
+});
+
+test('plays: a later episode that fails to start (no point, log-only) gets a row of its own, not yesterday\'s', async () => {
+  torbox({ ...ready, 'mylist?id': { success: true, data: { ...pack, name: 'Show.S01.1080p.WEB-DL' } } });
+  const e = tlEnv();
+  const rows = () => e.DB.raw.prepare('SELECT tl, time, end_by, error FROM play_log ORDER BY id').all().map((r) => ({ ...r }));
+  // yesterday: E2 played from Play (its row is within the 12 hours), then E1 today from Play, DDD goes on to E2
+  await worker.fetch(new Request(`https://w/play/${H}?file=1&tl=52&card=tv_5&title=Show&s=1&e=2`, { headers: stick }), e);
+  await postTimeline(e, [{ hash: '52', time: 600, duration: 3000, percent: 20, card: 'tv_5', season: 1, episode: 2, end: 'user' }]);
+  await worker.fetch(new Request(`https://w/play/${H}?file=0&tl=51&card=tv_5&title=Show&s=1&e=1`, { headers: stick }), e);
+  await postTimeline(e, [{ hash: '51', time: 2900, duration: 3000, percent: 96, card: 'tv_5', season: 1, episode: 1 }]);
+  await postTimeline(e, [{ hash: '52', log: true, card: 'tv_5', season: 1, episode: 2, end: 'error', error: 'ERROR_CODE_IO_UNSPECIFIED' }]);
+  assert.deepEqual(rows(), [
+    { tl: '52', time: 600, end_by: 'user', error: null }, // yesterday's stays
+    { tl: '51', time: 2900, end_by: 'next', error: null },
+    { tl: '52', time: null, end_by: 'error', error: 'ERROR_CODE_IO_UNSPECIFIED' }]);
 });
 
 // Your <year>: the timeline's points, the play log and CUB's history of the year, TMDB's genres and directors once.
@@ -4092,4 +4245,397 @@ test('film page: a family title and its rating, the US one first, a film\'s cine
     content_ratings: { results: [{ iso_3166_1: 'US', rating: 'TV-Y' }] } }),
   [true, 'TV-Y', 'credits,external_ids,videos,recommendations,content_ratings']);
 
+});
+
+// Suggestions (research-2026-12-28): the kids' taste apart, the play log's lessons, out on digital, one genre a third,
+// the curator's rows, Tonight's themes from the candidates.
+const DAY = 86400e3;
+const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
+// TMDB for the hourly For you: a seed's details (genres, US rating) with its recommendations, a film's release dates, cards
+function suggestTmdb(seeds, digital = {}) {
+  asked = [];
+  globalThis.fetch = async (url) => {
+    const u = new URL(url);
+    asked.push(u.pathname);
+    const rd = u.pathname.match(/\/3\/movie\/(\d+)\/release_dates$/);
+    if (rd) {
+      return Response.json({ results: [{ iso_3166_1: 'US', release_dates: (digital[rd[1]] || [])
+        .map((type) => ({ type, release_date: `${isoDay(Date.now() - 10 * DAY)}T00:00:00.000Z` })) }] });
+    }
+    const m = u.pathname.match(/\/3\/(movie|tv)\/(\d+)$/);
+    if (m && u.searchParams.get('append_to_response')?.startsWith('recommendations')) {
+      const s = seeds[m[2]] || {};
+      return Response.json({ id: Number(m[2]), title: s.title || `S${m[2]}`, genres: (s.genres || []).map((id) => ({ id })),
+        release_dates: { results: s.cert ? [{ iso_3166_1: 'US', release_dates: [{ certification: s.cert, type: 3 }] }] : [] },
+        recommendations: { results: (s.recs || []).map(([id, more = {}]) => ({ id, title: `R${id}`, poster_path: '/p.jpg', vote_count: 500,
+          vote_average: 7, genre_ids: [18], release_date: '2020-01-01', ...more })) } });
+    }
+    if (m) return Response.json({ id: Number(m[2]), title: `R${m[2]}`, poster_path: '/p.jpg', vote_count: 900, vote_average: 7 });
+    return new Response('{}', { status: 404 });
+  };
+}
+const gradedEnv = (grades) => {
+  const e = mineEnv();
+  e.DB.raw.prepare("INSERT INTO uhd (type, id, t, pos, card) VALUES ('movie', 99, 1, 0, null)").run(); // not New in 4K's run
+  return { ...e, GRADES: { list: async () => ({ keys: Object.keys(grades).map((name) => ({ name })) }), get: async (k) => grades[k] ?? null } };
+};
+const played = (e, card, t, percent) => e.DB.raw.prepare('INSERT INTO play_log (t, tl, card, hash, percent) VALUES (?, ?, ?, ?, ?)')
+  .run(t, 'tl', card, 'h', percent);
+const hourly = (e) => worker.scheduled({ cron: '23 * * * *', scheduledTime: Date.UTC(2026, 9, 31, 5, 23) }, e);
+
+test('For you: kids\' titles (graded or played through) seed the kids\' For you, not the grown-ups\'; given up on = Bad; out on digital only', async () => {
+  const now = Date.now();
+  const e = gradedEnv({ '42:7': { movie_1: { g: 2, t: 1 }, movie_2: { g: 2, t: 2 }, movie_5: { g: 1, t: 3 } } });
+  suggestTmdb({
+    1: { title: 'Knives Out', genres: [80, 35], cert: 'PG-13', recs: [[10], [11], [13, { release_date: isoDay(now - 30 * DAY) }],
+      [14, { release_date: '2999-01-01' }], [15, { release_date: isoDay(now - 30 * DAY) }], [16, { release_date: '' }], [4], [6], [17, { release_date: isoDay(now - 30 * DAY), vote_count: 50 }]] },
+    2: { title: 'Zathura', genres: [10751, 878], cert: 'PG', recs: [[20], [21], [22], [23]] },
+    3: { title: 'Alvin', genres: [16], cert: 'G', recs: [[30]] }, // played through, not graded
+    4: { title: 'Given up', genres: [27], cert: 'R', recs: [[12]] }, // stopped early on two evenings
+    5: { title: 'Good one', genres: [18], cert: 'PG-13', recs: [[12]] },
+  }, { 13: [3], 15: [4] });
+  played(e, 'movie_3', now - 3 * DAY, 95);
+  played(e, 'movie_4', now - 3 * DAY, 10);
+  played(e, 'movie_4', now - 3 * DAY + 7 * 3600e3, 5);
+  for (const h of [0, 1, 2]) played(e, 'movie_6', now - DAY + h * 600e3, 3); // three releases tried one evening: one sitting
+  await hourly(e);
+  const row = (who) => JSON.parse(e.DB.raw.prepare('SELECT cards FROM foryou WHERE who = ?').get(who).cards);
+  assert.deepEqual(row('42:7').map((c) => c[0]), [10, 11, 15, 6],
+    'no kids\' picks; 13 only in cinemas, 14 not out, 16 no date, 4 given up on, 12 cancelled by it');
+  assert.deepEqual(row('kids'), [[20, 'movie'], [21, 'movie'], [22, 'movie'], [23, 'movie'], [30, 'movie']]);
+  assert.deepEqual(e.DB.raw.prepare('SELECT key, kids FROM recs ORDER BY key').all().map((r) => [r.key, r.kids]),
+    [['movie_1', 0], ['movie_2', 1], ['movie_3', 1], ['movie_4', 0], ['movie_5', 0]]);
+  assert.deepEqual(e.DB.raw.prepare('SELECT id, out FROM digital ORDER BY id').all().map((r) => [r.id, r.out]), [[13, 0], [15, 1]]);
+  assert.equal(asked.filter((p) => p.endsWith('/release_dates')).length, 2, 'only the films out in cinemas lately are asked, and only those For you would take (17: 50 votes)');
+  asked.length = 0;
+  await hourly(e);
+  assert.equal(asked.filter((p) => p.endsWith('/release_dates')).length, 0, 'not again within 3 days');
+  // Kids mode's Home: their For you first, held to its rules (21 isn't rated for kids), not repeated below
+  const put = e.DB.raw.prepare("INSERT INTO kids_titles (type, id, card, words, pop, ok, bg, ru, t) VALUES ('movie', ?, ?, ' ', ?, ?, 1, 0, 1)");
+  for (const [id, ok] of [[20, 1], [21, 0], [22, 1], [23, 1], [30, 1], [40, 1]]) put.run(id, JSON.stringify([id, 'movie', `K${id}`, '', '', 0, '']), 100 - id, ok);
+  const home = await (await worker.fetch(new Request('https://w/kids/home?langs=BG', { headers: tv }), e)).json();
+  assert.deepEqual(home.rows.map(([t, l]) => [t, l.map((c) => c[0])]), [['For you', [20, 22, 23, 30]], ['In Bulgarian', [40]]]);
+});
+
+test('For you: one genre at most a third of the row as it fills (two while short); the rest wait at the end', async () => {
+  const e = gradedEnv({ '42:7': { movie_1: { g: 2, t: 1 } } });
+  const thriller = (id) => [id, { genre_ids: [53] }], comedy = (id) => [id, { genre_ids: [35] }];
+  suggestTmdb({ 1: { genres: [53], cert: 'R', recs: [101, 102, 103, 104, 105, 106].map(thriller).concat([107, 108, 109].map(comedy)) } });
+  await hourly(e);
+  assert.deepEqual(JSON.parse(e.DB.raw.prepare('SELECT cards FROM foryou WHERE who = ?').get('42:7').cards).map((c) => c[0]),
+    [101, 102, 107, 108, 103, 104, 105, 106, 109]);
+});
+
+// The curator: candidates from the worker's own data, the model's rows checked, Because you loved X and Watch again.
+function curatorEnv(extra = {}) {
+  const grades = { '42:7': {} };
+  const film = (id, name) => ({ title: name, original_title: name });
+  [[1, 'Knives Out'], [2, 'Heat'], [3, 'Up There'], [4, 'Four'], [5, 'Five'], [6, 'Six'], [8, 'Seen Lately'], [9, 'Kids Film']]
+    .forEach(([id, name], i) => { grades['42:7'][`movie_${id}`] = { g: 2, t: 10 - i, card: film(id, name) }; });
+  const e = { ...gradedEnv(grades), ...extra };
+  const names = { 200: 'Saga', 201: 'Saga 2', 202: 'Saga 3', 203: 'Saga: Rise' };
+  const title = e.DB.raw.prepare("INSERT INTO titles (type, id, card, votes, seen, en) VALUES ('movie', ?, ?, 1, 1, ' ')");
+  for (let id = 1; id <= 260; id++) title.run(id, JSON.stringify([id, 'movie', names[id] || `T${id}`, '2020', '/p.jpg', 70, '']));
+  const list = (ids, votes) => JSON.stringify(ids.map((id) => ['movie', id, votes, 75, 0, 18, '2020-01-01']));
+  const recs = e.DB.raw.prepare('INSERT INTO recs (key, list, t, name, kids) VALUES (?, ?, ?, ?, 0)');
+  recs.run('movie_1', list([100, 101, 102, 103, 104, 105, 106, 107], 3000), Date.now(), 'Knives Out');
+  recs.run('movie_2', list([110, 111, 112, 113, 114, 115], 90000), Date.now(), 'Heat');
+  e.DB.raw.prepare("INSERT INTO kids_titles (type, id, card, words, pop, ok, t) VALUES ('movie', 9, '[]', ' ', 1, 1, 1)").run();
+  e.DB.raw.prepare('INSERT INTO foryou (who, cards, t, why) VALUES (?, ?, 1, ?)').run('42:7',
+    JSON.stringify(Array.from({ length: 16 }, (_, i) => [200 + i, 'movie', names[200 + i] || `T${200 + i}`, '2020', '/p.jpg', 70, ''])), '{}');
+  e.DB.raw.prepare('INSERT INTO timeline (hash, time, duration, percent, updated) VALUES (?, 10, 100, 10, ?)').run(lampaHashOf('Seen Lately'), Date.now());
+  return e;
+}
+const curate = (e, t = Date.UTC(2026, 11, 28, 2, 23)) => worker.fetch(new Request(`https://w/curate/refresh?t=${t}`, { headers: tv }), e);
+const MODEL_ROWS = { rows: [
+  { title: 'Clever crime', ids: ['m100', 'm101', 'm999', 'm100', 'm210', 'm211', 'm1'] }, // m999, m1 (graded): not candidates
+  { title: 'Saga night', ids: ['m200', 'm201', 'm202', 'm203', 'm212', 'm213'] }, // two of a franchise
+  { title: 'Too short', ids: ['m214', 'm999'] },
+] };
+
+test('curator: the model chooses from the candidates only; each once, 2 a franchise, 30 % less known; Home shows its rows, Because you loved, Watch again', async () => {
+  const e = curatorEnv({ AI: { calls: [], async run(model, input) { this.calls.push([model, input]); return { response: JSON.stringify(MODEL_ROWS) }; } } });
+  globalThis.fetch = async () => new Response('down', { status: 500 });
+  assert.equal((await worker.fetch(new Request('https://w/curate/refresh', { headers: {} }), e)).status, 403);
+  assert.equal((await curate(e)).status, 204);
+  const row = e.DB.raw.prepare('SELECT * FROM curated WHERE who = ?').get('42:7');
+  assert.deepEqual(JSON.parse(row.rows).map(([t, l]) => [t, l.map((c) => c[0])]), [
+    ['Clever crime', [100, 101, 210, 211]],
+    ['Saga night', [200, 201, 212, 102]], // Saga 3 and Saga: Rise left out; 213 gave way to a gem (8 picks, 2 gems: 3 wanted)
+  ], 'Too short: dropped');
+  assert.equal(row.by, 'workers-ai');
+  const [model, input] = e.AI.calls[0];
+  assert.equal(model, '@cf/meta/llama-3.3-70b-instruct-fp8-fast');
+  const told = input.messages[1].content;
+  assert.match(told, /^Loved: Knives Out; Heat; Up There/);
+  assert.ok(told.includes('m100 | T100 (2020) | 3000 votes (gem)') && told.includes('m200 | Saga (2020) | votes unknown'));
+  assert.ok(!/\bm1 \||\bm9 \|/.test(told), 'graded and kids\' titles are no candidates');
+  // not again the same night; the rows kept
+  await curate(e, Date.UTC(2026, 11, 28, 5, 23));
+  assert.equal(e.AI.calls.length, 1);
+  cub({ 'users/get': { user: { id: 42 } }, 'bookmarks/dump': cubDump([bm(1, 'history', 'movie', 1, { id: 215, title: 'Seen' }),
+    bm(2, 'history', 'movie', Date.now(), { id: 5, title: 'Five' })]) });
+  const { rows } = await (await getMine(e)).json();
+  const shown = Object.fromEntries(rows.map(([t, l]) => [t, l.map((c) => c[0])]));
+  assert.deepEqual(rows.map(([t]) => t), ['Clever crime', 'Saga night', 'For you', 'Because you loved Knives Out', 'Watch again'],
+    'one Because you loved (BECAUSE_ROWS): Home\'s cards kept to 48 more');
+  assert.deepEqual(shown['For you'], [202, 203, 204, 205, 206, 207, 208, 209, 213, 214], 'without the curator\'s and what was played');
+  assert.deepEqual(shown['Because you loved Knives Out'], [103, 104, 105, 106, 107], 'each card once on Home');
+  assert.deepEqual(shown['Watch again'].sort((a, b) => a - b), [1, 2, 3, 4, 6],
+    'Loved, not the kids\' 9, not 8 (a timeline point this year), not 5 (played in Lampa this year)');
+});
+
+test('curator: Anthropic\'s Messages API when the worker has ANTHROPIC_API_KEY (Haiku), else or on its failure Workers AI', async () => {
+  const sent = [];
+  let status = 200;
+  globalThis.fetch = async (url, init) => {
+    if (String(url) !== 'https://api.anthropic.com/v1/messages') return new Response('down', { status: 500 });
+    sent.push([new Headers(init.headers), JSON.parse(init.body)]);
+    return status === 200 ? Response.json({ stop_reason: 'end_turn', content: [{ type: 'thinking', thinking: '' },
+      { type: 'text', text: JSON.stringify(MODEL_ROWS) }] }) : new Response('{}', { status });
+  };
+  const ai = { calls: [], async run(model, input) { this.calls.push([model, input]); return { response: MODEL_ROWS }; } };
+  const e = curatorEnv({ ANTHROPIC_API_KEY: 'sk-test', AI: ai });
+  await curate(e);
+  const [h, body] = sent[0];
+  assert.deepEqual([h.get('x-api-key'), h.get('anthropic-version'), body.model], ['sk-test', '2023-06-01', 'claude-haiku-5-5']);
+  assert.ok(body.system.includes('ONLY from the candidates'));
+  assert.equal(e.DB.raw.prepare('SELECT by FROM curated').get().by, 'claude');
+  assert.equal(ai.calls.length, 0);
+  status = 529;
+  const f = curatorEnv({ ANTHROPIC_API_KEY: 'sk-test', AI: ai });
+  await curate(f);
+  assert.equal(f.DB.raw.prepare('SELECT by FROM curated').get().by, 'workers-ai', 'Anthropic down: the free model (its answer parsed)');
+});
+
+test('Tonight: a theme without the home server is chosen from the account\'s candidates (never a graded one); With the kids from theirs; On my services as before', async () => {
+  const e = curatorEnv();
+  const pool = [1, 2, 3, 4, 5, 6].map((id) => [`m${id}`, [id, 'movie', `P${id}`, '2020', '/p.jpg', 70, ''], id * 1000]);
+  e.DB.raw.prepare('INSERT INTO curated (who, pool, t) VALUES (?, ?, 1)').run('42:7', JSON.stringify(pool));
+  e.DB.raw.prepare('INSERT INTO grades (who, card, t, v) VALUES (?, ?, 1, ?)').run('42:7', 'movie_2', JSON.stringify({ g: 1, t: 1 }));
+  const answers = [];
+  e.AI = { calls: [], async run(model, input) { this.calls.push(input); return { response: answers.shift() }; } };
+  const find = (body, h = { ...tv, ...lampa }) => worker.fetch(new Request('https://w/voice/find', { method: 'POST',
+    headers: { ...h, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }), e).then((r) => r.json());
+  cub({ 'users/get': { user: { id: 42 } } });
+  answers.push(JSON.stringify({ ids: ['m2', 'm9', 'm3', 'm1', 'm3', 'm4', 'm6'] }));
+  const light = await find({ text: 'Something light. Not: P5', theme: 'Something light', taste: 'Loved: Up' });
+  assert.deepEqual([light.intent, light.open, light.results.map((c) => [c[0], c[7]])], ['recommend', false, [[3, -1], [1, -1], [4, -1], [6, -1]]]);
+  const lines = e.AI.calls[0].messages[1].content;
+  assert.ok(lines.startsWith('Something light. Not: P5\n\nAbout the viewer:\nLoved: Up'));
+  assert.ok(lines.includes('m1 | P1 (2020) | 1000 votes (gem)') && !lines.includes('m2 |') && !lines.includes('m5 |'), 'graded and shown: out');
+  // the kids': their For you first, then Kids mode's popular titles with a dub
+  e.DB.raw.prepare("INSERT INTO foryou (who, cards, t) VALUES ('kids', ?, 1)").run(JSON.stringify([[31, 'movie']]));
+  const put = e.DB.raw.prepare("INSERT INTO kids_titles (type, id, card, words, pop, ok, bg, ru, t) VALUES ('movie', ?, ?, ' ', ?, 1, 1, 0, 1)");
+  for (const id of [30, 31, 32, 33]) put.run(id, JSON.stringify([id, 'movie', `K${id}`, '2019', '/k.jpg', 80, '']), 100 - id);
+  answers.push(JSON.stringify({ ids: ['m31', 'm1', 'm33', 'm30', 'm32'] }));
+  const kids = await find({ text: 'A film the whole family will enjoy', theme: 'With the kids' });
+  assert.deepEqual(kids.results.map((c) => c[0]), [31, 33, 30, 32], 'only the kids\' candidates');
+  // under a row's worth of picks: the free-form way, whose TMDB discover adds to them
+  answers.push(JSON.stringify({ ids: ['m1', 'm3'] }), '{"intent": "recommend", "candidates": []}');
+  await find({ text: 'Scare me', theme: 'Scare me' });
+  assert.ok(!e.AI.calls.at(-1).messages[1].content.includes('Candidates:'), 'two picks: asked free-form after');
+  assert.ok(e.AI.calls[1].messages[1].content.includes('Candidates:\nm31 | K31 (2019)'));
+  // On my services, no theme, or no CUB sign-in: the model reads the request as before (voice-prompt.json)
+  for (const [body, h] of [[{ text: 'Popular on my services', theme: 'On my services' }], [{ text: 'Something light' }],
+    [{ text: 'New Year and Christmas films', theme: 'New Year and Christmas films' }],
+    [{ text: 'Something light', theme: 'Something light' }, tv]]) {
+    answers.push('{"intent": "recommend", "candidates": []}');
+    await find(body, h);
+    assert.ok(!e.AI.calls.at(-1).messages[1].content.includes('Candidates:'), JSON.stringify(body));
+  }
+});
+
+// Review 1 (2026-12-28)
+test('play log: a play with no report (percent null: a failed start, a lost report) is no stop; two evenings under 40 % are', async () => {
+  const now = Date.now();
+  const e = gradedEnv({ '42:7': { movie_1: { g: 2, t: 1 } } });
+  suggestTmdb({ 1: { genres: [18], cert: 'R', recs: [[7], [8], [9], [11]] } });
+  // 15 % one evening, 35 % the next: watched in short sittings, moving on, not given up on
+  played(e, 'movie_11', now - 3 * DAY, 15);
+  played(e, 'movie_11', now - DAY, 35);
+  for (const [card, percent] of [['movie_7', null], ['movie_8', 5]]) {
+    played(e, card, now - 3 * DAY, percent);
+    played(e, card, now - DAY, percent);
+  }
+  // a failed start, then the next release stopped at 5 % minutes later, on two evenings: given up on
+  for (const at of [now - 3 * DAY, now - DAY]) {
+    played(e, 'movie_9', at, null);
+    played(e, 'movie_9', at + 600e3, 5);
+  }
+  await hourly(e);
+  assert.deepEqual(JSON.parse(e.DB.raw.prepare('SELECT cards FROM foryou WHERE who = ?').get('42:7').cards).map((c) => c[0]), [7, 11]);
+});
+
+test('curator: Because you loved X from the newest Loved with 4 usable films; one with fewer takes none of them; Home never shows a row under 4', async () => {
+  const e = curatorEnv({ AI: { async run() { return { response: JSON.stringify(MODEL_ROWS) }; } } });
+  const list = (ids) => JSON.stringify(ids.map((id) => ['movie', id, 3000, 75, 0, 18, '2020-01-01']));
+  e.DB.raw.prepare("UPDATE recs SET list = ? WHERE key = 'movie_1'").run(list([120, 121, 122])); // Knives Out: 3
+  e.DB.raw.prepare("UPDATE recs SET list = ? WHERE key = 'movie_2'").run(list([120, 121, 122, 123, 124])); // Heat: shares them
+  globalThis.fetch = async () => new Response('down', { status: 500 });
+  await curate(e);
+  const extra = JSON.parse(e.DB.raw.prepare('SELECT extra FROM curated').get().extra);
+  assert.deepEqual(extra.map(([t, l]) => [t, l.map((c) => c[0])]).filter(([t]) => t.startsWith('Because')),
+    [['Because you loved Heat', [120, 121, 122, 123, 124]]], 'Knives Out\'s 3: no row, and Heat keeps them');
+  // rows overlapping the curator's on Home: what an earlier row shows leaves, then the 4 are counted
+  const card = (id) => [id, 'movie', `T${id}`, '2020', '/p.jpg', 70, ''];
+  e.DB.raw.prepare('UPDATE curated SET extra = ?').run(JSON.stringify([['Because you loved A', [200, 201, 140, 141].map(card)],
+    ['Watch again', [1, 2, 3, 4, 6].map(card)]]));
+  cub({ 'users/get': { user: { id: 42 } }, 'bookmarks/dump': cubDump([]) });
+  const { rows } = await (await getMine(e)).json();
+  assert.ok(rows.every(([, l]) => l.length >= 4), JSON.stringify(rows.map(([t, l]) => [t, l.length])));
+  assert.ok(!rows.some(([t]) => t === 'Because you loved A'), '200 and 201 are the curator\'s (Saga night): 2 left');
+});
+
+test('curator: a row named as one of Home\'s own, as a Because you loved row, or twice, is dropped', async () => {
+  const answer = { rows: [{ title: 'For you', ids: ['m100', 'm101', 'm210', 'm211'] },
+    { title: 'Because you loved Heat', ids: ['m202', 'm203', 'm204', 'm205'] },
+    { title: 'Saga night', ids: ['m212', 'm213', 'm214', 'm206'] }, { title: ' saga NIGHT ', ids: ['m207', 'm208', 'm209', 'm215'] }] };
+  const e = curatorEnv({ AI: { calls: [], async run(model, input) { this.calls.push(input); return { response: JSON.stringify(answer) }; } } });
+  globalThis.fetch = async () => new Response('down', { status: 500 });
+  await curate(e);
+  assert.deepEqual(JSON.parse(e.DB.raw.prepare('SELECT rows FROM curated').get().rows).map(([t]) => t), ['Saga night']);
+  assert.ok(!e.AI.calls[0].messages[0].content.includes('"Because you loved Knives Out"'), 'the prompt no longer offers that title');
+});
+
+test('Tonight: whatever is slow (CUB, Anthropic, the free model), a theme answers within 26 s; the last reading gets only what is left', async () => {
+  const run = async ({ ai, cubMs = 0 }) => {
+    const e = curatorEnv({ ANTHROPIC_API_KEY: 'sk-test' });
+    const pool = [1, 2, 3, 4, 5, 6].map((id) => [`m${id}`, [id, 'movie', `P${id}`, '2020', '/p.jpg', 70, ''], 1000]);
+    e.DB.raw.prepare('INSERT INTO curated (who, pool, t) VALUES (?, ?, 1)').run('42:7', JSON.stringify(pool));
+    e.AI = { calls: [], run(model, input) { this.calls.push(input); return ai(this.calls.length); } };
+    globalThis.fetch = (url, init) => {
+      const u = new URL(url);
+      if (u.hostname === 'api.anthropic.com') { // hangs until its signal gives up
+        return new Promise((_, fail) => init.signal.addEventListener('abort', () => fail(new Error('aborted'))));
+      }
+      const answer = u.pathname === '/api/users/get' ? Response.json({ user: { id: 42 } }) : new Response('{}', { status: 500 });
+      return new Promise((ok) => setTimeout(() => ok(answer), cubMs));
+    };
+    const timeout = AbortSignal.timeout; // within(): a signal that aborts on the mocked clock
+    AbortSignal.timeout = (ms) => {
+      const c = new AbortController();
+      setTimeout(() => c.abort(), ms);
+      return c.signal;
+    };
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.UTC(2026, 11, 28, 20) });
+    try {
+      const start = Date.now();
+      let done = null;
+      worker.fetch(new Request('https://w/voice/find', { method: 'POST', headers: { ...tv, ...lampa, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: 'Scare me', theme: 'Scare me' }) }), e).then((r) => { done = r; });
+      for (let i = 0; i < 400 && !done; i++) {
+        mock.timers.tick(100);
+        await new Promise((ok) => setImmediate(ok));
+      }
+      return { done, ms: Date.now() - start, calls: e.AI.calls.length };
+    } finally {
+      mock.timers.reset();
+      AbortSignal.timeout = timeout;
+    }
+  };
+  const never = () => new Promise(() => {});
+  // Anthropic hangs 8 s, the free model hangs 8 s on the pool, then the reading gets the 10 s left, not 20
+  let r = await run({ ai: never });
+  assert.ok(r.done && r.done.status === 502 && r.ms <= 26100, `${r.ms} ms`);
+  assert.equal(r.calls, 2);
+  // Anthropic hangs, the free model answers at once without usable ids, the reading hangs: 26 s, not 8 + 20
+  r = await run({ ai: (n) => (n === 1 ? Promise.resolve({ response: '{"ids": ["m99"]}' }) : never()) });
+  assert.ok(r.done && r.ms <= 26100 && r.ms >= 25000, `${r.ms} ms`);
+  // CUB's mirrors take 8 s each (the theme's whole time and more): no reading that can't finish
+  r = await run({ ai: never, cubMs: 7900 });
+  assert.ok(r.done && r.done.status === 502 && r.ms <= 26100, `${r.ms} ms`);
+});
+
+test('curator: Watch again shows a different dozen a day, every Loved film in turn', async () => {
+  const grades = { '42:7': {} };
+  for (let id = 1001; id <= 1040; id++) grades['42:7'][`movie_${id}`] = { g: 2, t: id, card: { title: `L${id}`, original_title: `L${id}` } };
+  const e = gradedEnv(grades);
+  e.AI = { async run() { return { response: '{}' }; } };
+  const title = e.DB.raw.prepare("INSERT INTO titles (type, id, card, votes, seen, en) VALUES ('movie', ?, ?, 1, 1, ' ')");
+  for (let id = 1001; id <= 1040; id++) title.run(id, JSON.stringify([id, 'movie', `L${id}`, '2020', '/p.jpg', 70, '']));
+  e.DB.raw.prepare("INSERT INTO foryou (who, cards, t, why) VALUES ('42:7', '[]', 1, '{}')").run();
+  globalThis.fetch = async () => new Response('down', { status: 500 });
+  const days = [];
+  for (let d = 0; d < 4; d++) {
+    await curate(e, Date.UTC(2026, 11, 28 + d, 5, 23));
+    const extra = JSON.parse(e.DB.raw.prepare('SELECT extra FROM curated').get().extra);
+    days.push(extra.find(([t]) => t === 'Watch again')[1].map((c) => c[0]));
+  }
+  assert.ok(days.every((d) => d.length === 12));
+  assert.equal(new Set(days.map(String)).size, 4, 'each day another dozen');
+  assert.equal(new Set(days.flat()).size, 40, 'all 40 in four days');
+});
+
+test('Tonight: D1 failing (or no curated table) is the free-form way; "With the kids" after a slow CUB still ends by 26 s', async () => {
+  const e = curatorEnv();
+  e.DB.raw.exec('DROP TABLE curated');
+  e.AI = { calls: [], async run(model, input) { this.calls.push(input); return { response: '{"intent": "recommend", "candidates": []}' }; } };
+  cub({ 'users/get': { user: { id: 42 } } });
+  const res = await worker.fetch(new Request('https://w/voice/find', { method: 'POST', headers: { ...tv, ...lampa, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: 'Scare me', theme: 'Scare me' }) }), e);
+  assert.equal(res.status, 200, 'not a 500');
+  assert.ok(!e.AI.calls[0].messages[1].content.includes('Candidates:'));
+  // CUB's three mirrors each time out (4 s), Anthropic and the free model hang: the pool's models get what is left
+  const k = curatorEnv({ ANTHROPIC_API_KEY: 'sk-test' });
+  k.DB.raw.prepare("INSERT INTO foryou (who, cards, t) VALUES ('kids', '[]', 1)").run();
+  const put = k.DB.raw.prepare("INSERT INTO kids_titles (type, id, card, words, pop, ok, bg, ru, t) VALUES ('movie', ?, ?, ' ', 1, 1, 1, 0, 1)");
+  for (const id of [30, 31, 32, 33, 34]) put.run(id, JSON.stringify([id, 'movie', `K${id}`, '2019', '/k.jpg', 80, '']));
+  k.AI = { run: () => new Promise(() => {}) };
+  globalThis.fetch = (url, init) => new Promise((_, fail) => init?.signal?.addEventListener('abort', () => fail(new Error('aborted'))));
+  const timeout = AbortSignal.timeout;
+  AbortSignal.timeout = (ms) => {
+    const c = new AbortController();
+    setTimeout(() => c.abort(), ms);
+    return c.signal;
+  };
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.UTC(2026, 11, 28, 20) });
+  try {
+    const start = Date.now();
+    let done = null;
+    worker.fetch(new Request('https://w/voice/find', { method: 'POST', headers: { ...tv, ...lampa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'A family film', theme: 'With the kids' }) }), k).then((r) => { done = r; });
+    for (let i = 0; i < 400 && !done; i++) {
+      mock.timers.tick(100);
+      await new Promise((ok) => setImmediate(ok));
+    }
+    assert.ok(done && done.status === 502 && Date.now() - start <= 26100, `${Date.now() - start} ms`);
+  } finally {
+    mock.timers.reset();
+    AbortSignal.timeout = timeout;
+  }
+});
+
+// Merged review (2026-12-28)
+test('play a series\' episode: a disc file (.m2ts) ends the playlist before it; samples by isSample', async () => {
+  const files = [
+    { id: 4, name: 'Show S01/Show.S01E09.mkv', short_name: 'Show.S01E09.mkv', size: 3e9 },
+    { id: 5, name: 'Show S01/Show.S01E10.m2ts', short_name: 'Show.S01E10.m2ts', size: 3e9 },
+    { id: 6, name: 'Show S01/Show.S01E11.mkv', short_name: 'Show.S01E11.mkv', size: 3e9 },
+    { id: 7, name: 'Show S01/Sample/Show.S01E09.sample.mkv', short_name: 'Show.S01E09.sample.mkv', size: 1e7 },
+  ];
+  torbox({ ...ready, 'mylist?id': { success: true, data: { ...season, files } } });
+  const res = await series(seasonEnv(), 'file=1&name=Show.S01E09.mkv&tl=1&series=Show');
+  assert.deepEqual(res.playlist.map(([s, ep, , name]) => [s, ep, name]), [[1, 9, 'Show.S01E09.mkv']]);
+});
+
+test('curator: Watch again leaves out Not interested and Finish later, not Watched it; nightly, or each hour until rows are made', async () => {
+  const e = curatorEnv({ AI: { calls: 0, async run() { this.calls++; return { response: JSON.stringify(MODEL_ROWS) }; } } });
+  const mark = e.DB.raw.prepare("INSERT INTO marks (who, card, mark, t) VALUES ('42:7', ?, ?, 1)");
+  mark.run('movie_3', 'viewed');
+  mark.run('movie_4', 'thrown');
+  mark.run('movie_6', 'scheduled');
+  globalThis.fetch = async () => new Response('down', { status: 500 });
+  await curate(e, Date.UTC(2026, 11, 28, 5, 23)); // not the night's hour, but no rows yet: made
+  const row = () => e.DB.raw.prepare('SELECT extra, t FROM curated').get();
+  const again = (json) => JSON.parse(json).find(([t]) => t === 'Watch again')[1].map((c) => c[0]).sort((a, b) => a - b);
+  assert.deepEqual(again(row().extra), [1, 2, 3, 5]);
+  cub({ 'users/get': { user: { id: 42 } }, 'bookmarks/dump': cubDump([]) });
+  const { rows } = await (await getMine(e)).json();
+  assert.deepEqual(rows.find(([t]) => t === 'Watch again')[1].map((c) => c[0]).sort((a, b) => a - b), [1, 2, 3, 5]);
+  const t = row().t;
+  await curate(e, Date.UTC(2026, 11, 28, 6, 23));
+  assert.equal(row().t, t, 'rows made: the other hours skip the rebuild');
+  await curate(e, Date.UTC(2026, 11, 29, 2, 23));
+  assert.ok(row().t > t, 'the night\'s hour rebuilds');
 });

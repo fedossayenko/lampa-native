@@ -232,17 +232,28 @@ final class Sources {
     }
 
     // ▶ Play's release (Settings → Play picks: Best cached): the first cached one, the list being biggest first; never
-    // a whole disc or a cinema master (DDD can't play them). null: none cached.
-    static Source best(List<Source> streams) {
-        for (Source s : streams) if (s.cached() == 1 && plays(s)) return s;
+    // a whole disc or a cinema master (DDD can't play them), nor one /play refused this run (refused: refusal keys,
+    // Playback.discs). null: none cached.
+    static Source best(List<Source> streams, Set<String> refused) {
+        for (Source s : streams) if (s.cached() == 1 && plays(s) && !refused(s, refused)) return s;
         return null;
     }
 
     // The same for a first page: its rows', else the worker's pick among the rest (best), so a cached release past the
     // first rows is found too.
-    static Source best(Page p) {
-        Source s = best(p.streams());
-        return s != null ? s : p.best();
+    static Source best(Page p, Set<String> refused) {
+        Source s = best(p.streams(), refused);
+        return s != null ? s : p.best() != null && !refused(p.best(), refused) ? p.best() : null;
+    }
+
+    // A release /play refused as a disc's stream (422), by its torrent and file: one .m2ts title in a pack doesn't
+    // refuse the pack's .mkv ones (the worker keeps their rows too).
+    static String refusal(String hash, int fileIdx) {
+        return hash + "/" + fileIdx;
+    }
+
+    static boolean refused(Source s, Set<String> refused) {
+        return refused.contains(refusal(s.hash(), s.fileIdx()));
     }
 
     // TorBox didn't answer the check (cached -1 on every row: down, or no key): "nothing cached" isn't known then.
@@ -250,20 +261,22 @@ final class Sources {
         return !streams.isEmpty() && streams.stream().allMatch(s -> s.cached() == -1);
     }
 
-    // The list's head after the title: "12 found · biggest first, Disc and Cinema last" (those don't play here);
+    // The list's head after the title: "12 found · biggest first, Disc, Cinema, 3D last" (those don't play here);
     // past LISTED, how many of them the list has.
     static String found(int total) {
-        return total + " found · " + (total > LISTED ? "the biggest " + LISTED : "biggest first") + ", Disc and Cinema last";
+        return total + " found · " + (total > LISTED ? "the biggest " + LISTED : "biggest first") + ", Disc, Cinema, 3D last";
     }
 
-    // Continue's autoplay: the release remembered, unless it can't play (a master tried once isn't tried again).
-    static boolean autoplays(Source s, boolean autoplay, String prefer) {
-        return autoplay && plays(s) && s.hash().equals(prefer);
+    // Continue's autoplay: the release remembered, unless it can't play (a master tried once isn't tried again), nor
+    // the file /play refused (a season pack's .m2ts episode beside .mkv ones: the list stays to pick another)
+    static boolean autoplays(Source s, boolean autoplay, String prefer, Set<String> refused) {
+        return autoplay && plays(s) && s.hash().equals(prefer) && !refused(s, refused);
     }
 
-    // Not a whole disc nor a cinema master (DCP, ProRes): the worker's badges for what the stick can't play.
+    // Not a whole disc nor a cinema master (DCP, ProRes), nor 3D (both eyes in one frame): the worker's badges for what
+    // the stick can't play.
     static boolean plays(Source s) {
-        return !s.badges().contains("Disc") && !s.badges().contains("Cinema");
+        return !s.badges().contains("Disc") && !s.badges().contains("Cinema") && !s.badges().contains("3D");
     }
 
     private static final List<String> PICTURE = List.of("4K", "1080p", "720p", "DV", "HDR", "HDR10+", "REMUX");

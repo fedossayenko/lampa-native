@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.stream.Collectors;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
@@ -62,13 +63,6 @@ final class Kids {
 
     static String leftToday(long leftMs) {
         return leftMs <= 0 ? "No time left today" : time((int) (leftMs / 60_000)) + " left today";
-    }
-
-    // Where a film stopped: "48:10", "1:02:03"
-    static String clock(long seconds) {
-        long h = seconds / 3600;
-        String m = String.format(Locale.ROOT, h > 0 ? "%02d:%02d" : "%d:%02d", seconds / 60 % 60, seconds % 60);
-        return h > 0 ? h + ":" + m : m;
     }
 
     /**
@@ -283,15 +277,17 @@ final class Kids {
 
     static final String CONTINUE = "Continue";
 
-    // Points (Timeline.Point) as the prefs keep them: "600 5400 11"
+    // Points (Timeline.Point) as the prefs keep them: "600 5400 11 1798140920322", the last when it was saved (ms: Resume
+    // at … near the end, Timeline.nearEnd); one kept before it has three ("600 5400 11": not known)
     static String save(Timeline.Point p) {
-        return p.time() + " " + p.duration() + " " + p.percent();
+        return p.time() + " " + p.duration() + " " + p.percent() + " " + p.updated();
     }
 
     static Timeline.Point point(String s) {
         try {
             String[] a = s.split(" ");
-            return new Timeline.Point(Integer.parseInt(a[0]), Integer.parseInt(a[1]), Integer.parseInt(a[2]));
+            return new Timeline.Point(Integer.parseInt(a[0]), Integer.parseInt(a[1]), Integer.parseInt(a[2]),
+                a.length > 3 ? Long.parseLong(a[3]) : 0);
         } catch (RuntimeException e) {
             return null;
         }
@@ -344,8 +340,9 @@ final class Kids {
     // Kids' Play: in the first language that has a cached release, the one last played (prefer) or the biggest; each
     // language's first page (the biggest), then the rest. None cached in any: the smallest seeded one of the first language
     // that has one (TorBox starts getting it); null: nothing. TorBox not answering (every row's cached unknown) and
-    // nothing found: an IOException (try again), not "nothing".
-    static Found find(String langs, String prefer, Pages pages) throws IOException, JSONException {
+    // nothing found: an IOException (try again), not "nothing". refused: what /play refused this run as a disc's stream
+    // (Sources.refusal keys): passed over, else every press would pick it again.
+    static Found find(String langs, String prefer, Set<String> refused, Pages pages) throws IOException, JSONException {
         Found later = null;
         boolean rows = false, checked = false;
         for (String lang : Sources.codes(langs)) {
@@ -353,12 +350,12 @@ final class Kids {
             int from = 0;
             do {
                 Sources.Page p = pages.page(lang, from);
-                Sources.Source s = pick(p.streams(), prefer);
+                Sources.Source s = pick(p.streams(), prefer, refused);
                 if (s != null) return new Found(s, lang);
                 Sources.Source b = p.best(); // the worker's pick past the first rows: no next page asked for it
-                if (b != null && (prefer == null || prefer.equals(b.hash()))) return new Found(b, lang);
+                if (b != null && !Sources.refused(b, refused) && (prefer == null || prefer.equals(b.hash()))) return new Found(b, lang);
                 for (Sources.Source x : p.streams()) { // biggest first
-                    if (x.cached() == 0 && x.seeders() > 0 && Sources.plays(x)) cold = x;
+                    if (x.cached() == 0 && x.seeders() > 0 && Sources.plays(x) && !Sources.refused(x, refused)) cold = x;
                 }
                 rows |= !p.streams().isEmpty();
                 checked |= !p.streams().isEmpty() && !Sources.unchecked(p.streams());
@@ -370,9 +367,11 @@ final class Kids {
         return later;
     }
 
-    static Sources.Source pick(List<Sources.Source> found, String prefer) {
-        for (Sources.Source s : found) if (s.cached() == 1 && Sources.plays(s) && s.hash().equals(prefer)) return s;
-        return Sources.best(found);
+    static Sources.Source pick(List<Sources.Source> found, String prefer, Set<String> refused) {
+        for (Sources.Source s : found) {
+            if (s.cached() == 1 && Sources.plays(s) && s.hash().equals(prefer) && !Sources.refused(s, refused)) return s;
+        }
+        return Sources.best(found, refused);
     }
 
     // A name being typed: its first letter a capital, 12 at most.

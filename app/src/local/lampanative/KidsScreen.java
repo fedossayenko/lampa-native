@@ -148,7 +148,8 @@ final class KidsScreen extends Main.Part {
 
     // ▶ Play, an episode, Continue on another episode: no source list, the best cached release (Kids.pick) by language.
     void play(Film f, Home.Card c, int season, int episode) {
-        if (m.playback.busyIfAsking() || !mayPlay(c)) return;
+        // a second OK right after DDD started: dropped before the search, not after it (past Playback's 2 s by then)
+        if (m.playback.justStarted() || m.playback.busyIfAsking() || !mayPlay(c)) return;
         View level = m.pageTop;
         String langs = langs();
         Timeline.Last last = m.filmPage.last(c); // the same release (its dub) for the next episode
@@ -163,7 +164,7 @@ final class KidsScreen extends Main.Part {
             } catch (Exception e) {
                 // asked again below
             }
-            return Kids.find(langs, prefer, (lang, from) -> m.sourcesScreen.page(f.imdb(), season, episode, lang, from));
+            return Kids.find(langs, prefer, m.playback.discs, (lang, from) -> m.sourcesScreen.page(f.imdb(), season, episode, lang, from));
         }, got -> {
             m.playback.answered();
             if (level != m.pageTop) return; // left meanwhile
@@ -211,7 +212,8 @@ final class KidsScreen extends Main.Part {
 
     // Where an episode or a film is ({time, duration, percent}): its point and its Continue tile.
     static void save(Context c, Timeline.Playing p, long[] t) {
-        points(c).edit().putString(p.key(), Kids.save(new Timeline.Point((int) t[0], (int) t[1], (int) t[2]))).apply();
+        points(c).edit().putString(p.key(), Kids.save(new Timeline.Point((int) t[0], (int) t[1], (int) t[2],
+            System.currentTimeMillis()))).apply();
         prefs(c).edit().putString("entries", Kids.save(Kids.at(Kids.entries(prefs(c).getString("entries", "")), p.card(),
             p.season(), p.episode(), t))).apply();
     }
@@ -267,7 +269,7 @@ final class KidsScreen extends Main.Part {
         head.setPadding(0, m.dp(6), 0, 0);
         v.addView(head);
         boolean at = e != null && e.percent() < 90 && e.time() > 10;
-        TextView line = m.ux.text(at ? c.name() + " waits here, at " + Kids.clock(e.time()) + ". More tomorrow."
+        TextView line = m.ux.text(at ? c.name() + " waits here, at " + Ask.clock(e.time() * 1000L) + ". More tomorrow."
             : "More tomorrow.", 20, 0xffdddddd);
         line.setPadding(0, m.dp(12), 0, m.dp(24));
         v.addView(line);

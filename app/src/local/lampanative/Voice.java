@@ -82,10 +82,13 @@ final class Voice {
     }
 
     // understood: Claude Code's answer as it came, null when it didn't answer (the worker's own model reads text).
-    static String findBody(String text, String understood, String taste) throws JSONException {
+    // theme: a Tonight theme's label (null: a spoken request); without Claude Code's answer the worker then picks from the
+    // account's candidates (its themeFromPool), so a graded title can't come back.
+    static String findBody(String text, String understood, String taste, String theme) throws JSONException {
         JSONObject o = new JSONObject().put("text", text);
-        if (understood != null) o.put("understood", new JSONObject(understood));
-        else if (!taste.isEmpty()) o.put("taste", taste); // the worker's own model reads it then
+        if (understood != null) return o.put("understood", new JSONObject(understood)).toString();
+        if (!taste.isEmpty()) o.put("taste", taste); // the worker's own model reads it then
+        if (theme != null) o.put("theme", theme);
         return o.toString();
     }
 

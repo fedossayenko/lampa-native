@@ -19,7 +19,15 @@ CREATE TABLE IF NOT EXISTS play_log (
   duration INTEGER,
   percent INTEGER,
   updated INTEGER,         -- that report's time (ms)
-  end_by TEXT              -- DDD's answer when it closed: "completion" or "user" (null: none came: a report was last)
+  end_by TEXT,             -- DDD's answer when it closed: "completion", "user", "limit", "error" (it couldn't play it:
+                           -- error says why); "next": DDD went on to the playlist's next episode (that row follows);
+                           -- null: none came (a report was last, or Play's ask was the only thing heard)
+  -- added 2026-12-28 (setup.sh's ALTERs add them to a table made before): what DDD played, from its answer
+  audio TEXT,              -- the audio track it played (DDD's audio_track: "Dub|ru|audio/ac3|6")
+  lang TEXT,               -- the audio languages the app asked for (audio_lang: "ru,uk")
+  sub TEXT,                -- the subtitles (subtitle_track; "off")
+  speed REAL,              -- a speed picked (null: DDD's default)
+  error TEXT               -- end_by "error": DDD's PlaybackException code name ("ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED")
 );
 CREATE INDEX IF NOT EXISTS play_log_tl ON play_log (tl, t);
 CREATE INDEX IF NOT EXISTS play_log_t ON play_log (t);

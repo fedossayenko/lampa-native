@@ -120,14 +120,30 @@ class SourcesTest {
             List.of("RU"), 0, null, null);
         Sources.Source cached = new Sources.Source("c", 0, "Cached", List.of("4K", "DV", "HDR", "DD+"), "21.7 GB", 9, "x",
             List.of("RU", "UA"), 1, null, null);
-        assert Sources.best(List.of(disc, big, cached)) == cached;
-        assert Sources.best(List.of(disc, big)) == null;
+        assert Sources.best(List.of(disc, big, cached), java.util.Set.of()) == cached;
+        assert Sources.best(List.of(disc, big), java.util.Set.of()) == null;
         Sources.Source cinema = new Sources.Source("c", 0, "Film.DCP.mov", List.of("Cinema"), "182 GB", 9, "x", List.of("RU"), 1, null, null);
-        assert Sources.best(List.of(cinema, cached)) == cached; // Zootopia 2's DCP master was picked biggest-first
-        assert Kids.pick(List.of(cinema, cached), "c") == cached; // nor when it is the one remembered
+        assert Sources.best(List.of(cinema, cached), java.util.Set.of()) == cached; // Zootopia 2's DCP master was picked biggest-first
+        assert Kids.pick(List.of(cinema, cached), "c", java.util.Set.of()) == cached; // nor when it is the one remembered
+        Sources.Source stereo = new Sources.Source("s", 0, "TheHouseOfMagic(2013)3D-halfOU.mkv", List.of("3D", "1080p"), "30 GB",
+            9, "x", List.of("RU"), 1, null, null);
+        assert Sources.best(List.of(stereo, cached), java.util.Set.of()) == cached : "The House of Magic's 3D releases were tried first";
+        assert Kids.pick(List.of(stereo, cached), "s", java.util.Set.of()) == cached && !Sources.autoplays(stereo, true, "s", java.util.Set.of());
+        // /play refused it as a disc's stream (422) after the page picked it: ▶ Play lists the sources instead. Keyed by
+        // torrent and file: the pack's other files aren't refused
+        java.util.Set<String> refused = java.util.Set.of(Sources.refusal("c", 0));
+        assert Sources.refusal("c", 0).equals("c/0");
+        assert Sources.refused(cached, refused) && !Sources.refused(cached, java.util.Set.of());
+        assert !Sources.refused(cached, java.util.Set.of(Sources.refusal("c", 3))) : "another file of it";
+        Sources.Source next = new Sources.Source("n", 0, "Next", List.of("1080p"), "9 GB", 9, "x", List.of("RU"), 1, null, null);
+        assert Sources.best(List.of(cached, next), refused) == next : "the next cached release, not the refused one again";
+        assert Sources.best(new Sources.Page(List.of(), 0, 0, List.of(), cached), refused) == null : "nor the worker's pick";
         assert !Sources.readsAudio(cinema, false, "", 3); // no MKV or MP4 in it to read
-        assert !Sources.autoplays(cinema, true, "c") && !Sources.autoplays(disc, true, "a") && Sources.autoplays(cached, true, cached.hash())
-            && !Sources.autoplays(cached, false, cached.hash());
+        java.util.Set<String> none = java.util.Set.of();
+        assert !Sources.autoplays(cinema, true, "c", none) && !Sources.autoplays(disc, true, "a", none)
+            && Sources.autoplays(cached, true, cached.hash(), none) && !Sources.autoplays(cached, false, cached.hash(), none);
+        // Continue onto a season pack's .m2ts episode /play refused: the list stays, no autoplay into the same 422
+        assert !Sources.autoplays(cached, true, cached.hash(), java.util.Set.of(Sources.refusal("c", 0)));
         assert Sources.picture(big).equals(List.of("4K", "DV", "REMUX"));
         assert Sources.playsText(cached, "RU").equals("4K DV HDR · RU UA · ⚡\uFE0E cached, 21.7 GB")
             : Sources.playsText(cached, "RU");
@@ -140,12 +156,12 @@ class SourcesTest {
     // The worker's best: a cached one past the first page's rows (Arrival's at row 9) is ▶ Play's when none of the rows is.
     void testBestPastTheFirstRows() throws Exception {
         String cold = JSON.replace(", 1]],", ", 0]],");
-        assert Sources.best(Sources.parse(cold)) == null && Sources.parse(cold).best() == null : "an old worker: none";
+        assert Sources.best(Sources.parse(cold), java.util.Set.of()) == null && Sources.parse(cold).best() == null : "an old worker: none";
         Sources.Page p = Sources.parse(cold.replace("\"next\"", "\"best\": [\"bb\", 2, \"Arrival.mkv\", [\"1080p\"], \"9 GB\", 4, "
             + "\"x\", [\"RU\"], 1, null, null], \"next\""));
-        assert Sources.best(p).hash().equals("bb") && Sources.best(p).fileIdx() == 2 && Sources.best(p).audio() == null : p;
+        assert Sources.best(p, java.util.Set.of()).hash().equals("bb") && Sources.best(p, java.util.Set.of()).fileIdx() == 2 && Sources.best(p, java.util.Set.of()).audio() == null : p;
         Sources.Page first = Sources.parse(JSON.replace("\"next\"", "\"best\": [\"bb\", 2, \"A\", [], \"9 GB\", 4, \"x\", [], 1], \"next\""));
-        assert Sources.best(first).hash().startsWith("9c1c") : "a row's own first";
+        assert Sources.best(first, java.util.Set.of()).hash().startsWith("9c1c") : "a row's own first";
     }
 
     // TorBox not answering: every row's cached -1. Not "nothing cached".
@@ -157,9 +173,9 @@ class SourcesTest {
     }
 
     void testFound() {
-        assert Sources.found(12).equals("12 found · biggest first, Disc and Cinema last") : Sources.found(12);
-        assert Sources.found(100).equals("100 found · biggest first, Disc and Cinema last");
-        assert Sources.found(340).equals("340 found · the biggest 100, Disc and Cinema last") : Sources.found(340);
+        assert Sources.found(12).equals("12 found · biggest first, Disc, Cinema, 3D last") : Sources.found(12);
+        assert Sources.found(100).equals("100 found · biggest first, Disc, Cinema, 3D last");
+        assert Sources.found(340).equals("340 found · the biggest 100, Disc, Cinema, 3D last") : Sources.found(340);
     }
 
     // Read audio (the worker's /audio, or a /streams row's 10th field): Dune: Part Two's remux and Wakanda Forever's

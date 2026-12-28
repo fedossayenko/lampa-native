@@ -338,7 +338,7 @@ async function refreshTitles(env, language) {
 // for a month), a followed film's news (the app shows 30 days), recommendations of a film no longer graded, MaxVol's
 // lists (a day's), jobs of the intro detector that nothing has taken for a month (it asks the queue every 10 minutes), Kids
 // mode's titles off its lists two months.
-const PURGE = [['segments', 60], ['fresh', 30], ['news', 90], ['recs', 60], ['maxvol', 30], ['intro_jobs', 30], ['top10_titles', 90], ['kids_titles', 60]];
+const PURGE = [['segments', 60], ['fresh', 30], ['news', 90], ['recs', 60], ['maxvol', 30], ['intro_jobs', 30], ['top10_titles', 90], ['kids_titles', 60], ['digital', 30]];
 async function purgeOld(env, now) {
   for (const [table, days] of PURGE) {
     await env.DB.prepare(`DELETE FROM ${table} WHERE t < ?`).bind(now - days * 86400e3).run().catch((e) => console.log('purge', table, String(e)));
@@ -1312,7 +1312,11 @@ const UNIT = { K: 1e3, M: 1e6, G: 1e9, T: 1e12 };
 const RIP = /(\bb|blu-?ray|dcp|web|bd|br|dvd|hd|tv|cam|ts|sat|dvb|vhs|ppv|dl|ld)[ ._-]?rip\b/i; // UHDRip, BRip, BluRayRip
 const WEB = /\bweb[ ._-]?dl\b|\b\d{3,4}p[ ._-]web\b|\bweb[ ._-]\d{3,4}p\b/i;
 const DISC = /blu-?ray[ ._-]?disc|full[ ._-]?blu-?ray|complete[ ._-]+(uhd[ ._-]+)?blu-?ray|\bbdmv\b|\bbd(25|50|66|100)\b|\.iso\b/i;
-const isDisc = (text, bytes, filename) => !/\.(mkv|mp4|avi|webm|mov)$/i.test(filename || '') && (DISC.test(text)
+// A disc's own stream files: Blu-ray's .m2ts (AVCHD's .mts), a DVD's .vob, an image. Media3 doesn't read BDAV's
+// 192-byte packets (DDD's own words: "Blu-ray .m2ts", PlayerFragment), so The Duchess's "BDRemux" (a lone 00001.m2ts,
+// 2026-12-23: no duration, four tries) didn't play. Not .ts: a plain MPEG-TS plays (Media3's TsExtractor).
+const DISC_FILE = /\.(m2ts|mts|vob|iso)$/i;
+const isDisc = (text, bytes, filename) => DISC_FILE.test(filename || '') || !/\.(mkv|mp4|avi|webm|mov)$/i.test(filename || '') && (DISC.test(text)
   || (bytes >= 15e9 && /\bblu-?ray\b/i.test(text) && /\b(avc|hevc|vc-?1|mpeg-?2)\b/i.test(text)
     && !/remux|x26[45]/i.test(text) && !WEB.test(text) && !RIP.test(text)));
 // Cinema masters don't play on the stick either: a DCP (JPEG 2000) or a ProRes .mov (Zootopia 2's 182.3 GB "DCP,
@@ -1328,7 +1332,20 @@ const isCinema = (text, bytes, filename = '') => !/\.(mkv|mp4|avi|webm)$/i.test(
   && (CINEMA.test(text) || (/\bdcp\b/i.test(text) && (bytes >= 30e9 || !bytes) && !ENCODED.test(text) && !WEB.test(text) && !RIP.test(text)
     && !/\b\d{3,4}p\b/i.test(text)) // a master says 2K/4K, an encode 1080p/2160p
     || (/\.(mov|mxf)$/i.test(filename) && /\bdci\b/i.test(text)));
-const unplayable = (text, bytes, filename) => isCinema(text, bytes, filename) || isDisc(text, bytes, filename);
+// 3D releases: both eyes in one frame (over-under, side by side), which a 2D screen shows squashed and doubled (The House
+// of Magic, 2026-12-13: two of them dropped in seconds). A stereo layout named: alone when nothing else is called so
+// (HSBS, HOU, Half-SBS, halfOU, BD3D, стереопара, 3D-Video, anaglyph); the ambiguous ones only with a 3D/3Д within
+// STEREO_NEAR characters, as "Side by Side" (a 2012 documentary), "Over Under", SBS (Korea's and Australia's channels) and
+// OU (French "or", "TOUT OU RIEN") are names too. "3D" alone is also a title's ("Step Up 3D", "Кот Гром … в 3Д" has a 2D
+// release too). Short tags only in capitals.
+const STEREO = /\bhalf[ ._-]?(ou|sbs)\b|\bfull[ ._-]?(ou|sbs)\b|стереопар|\b3d[ ._-]video\b|\bbd3d\b|anaglyph|анаглиф/i;
+const STEREO_TAG = /\bH(SBS|OU)\b/;
+const STEREO_MAYBE = [/side[ ._-]?by[ ._-]?side|over[ ._-]?under/gi, /\b(SBS|OU)\b/g];
+const STEREO_NEAR = 40;
+const THREE_D = /(?<![a-z0-9])3[dд](?![a-zа-я0-9])/i;
+const is3D = (text) => STEREO.test(text) || STEREO_TAG.test(text) || STEREO_MAYBE.some((re) => [...text.matchAll(re)]
+  .some((m) => THREE_D.test(text.slice(Math.max(0, m.index - STEREO_NEAR), m.index + m[0].length + STEREO_NEAR))));
+const unplayable = (text, bytes, filename) => isCinema(text, bytes, filename) || isDisc(text, bytes, filename) || is3D(text);
 
 // Torrentio marks audio languages with country flags (🇬🇧 for English); no flags = an English release.
 function languagesOf(line) {
@@ -1610,8 +1627,10 @@ async function sources(request, env, ctx, kind, imdb, season, episode) {
     const bytes = sizeBytes(size);
     const release = `${lines[0]} ${filename || ''}`; // not st.name: Torrentio's label ("1440p" for a 2K master)
     const cinema = isCinema(release, bytes, filename);
-    const disc = cinema || isDisc(release, bytes, filename); // sorted last: neither plays
-    const badges = [cinema ? 'Cinema' : disc ? 'Disc' : null, ...BADGES.map((group) => group.find(([, re]) => re.test(text))?.[0])]
+    const whole = !cinema && isDisc(release, bytes, filename);
+    const stereo = !cinema && !whole && is3D(release);
+    const disc = cinema || whole || stereo; // sorted last: none of them plays here
+    const badges = [cinema ? 'Cinema' : whole ? 'Disc' : stereo ? '3D' : null, ...BADGES.map((group) => group.find(([, re]) => re.test(text))?.[0])]
       .filter(Boolean);
     all.push({
       bytes,
@@ -1625,8 +1644,14 @@ async function sources(request, env, ctx, kind, imdb, season, episode) {
   // MaxVol that day (~0.7-2 s) isn't waited for past 300 ms, it goes on (waitUntil) and the next list carries it
   const mv = env.DB ? maxvolOf(env, imdb).catch(() => ({})) : Promise.resolve({});
   if (ctx) ctx.waitUntil(mv);
-  const [audioOf, maxvol] = await Promise.all([audioKnown(env, all.map(({ row }) => row[0])),
-    Promise.race([mv, new Promise((done) => setTimeout(() => done({}), 300))])]);
+  const [audioOf, maxvol, discs] = await Promise.all([audioKnown(env, all.map(({ row }) => row[0])),
+    Promise.race([mv, new Promise((done) => setTimeout(() => done({}), 300))]), discsKnown(env, all.map(({ row }) => row[0]))]);
+  // a disc only Play could tell (its name didn't): last and badged from then on
+  for (const r of all) {
+    if (r.disc || !discs.has(r.row[0])) continue;
+    r.disc = true;
+    r.row[3] = ['Disc', ...r.row[3]];
+  }
   // read first; a file that couldn't be read ([]) leaves MaxVol's
   for (const { row, named } of all) {
     row[7] = heardLanguages(audioOf.get(row[0])?.length ? audioOf.get(row[0]) : maxvol[row[0]], row[7]);
@@ -1737,12 +1762,16 @@ async function torboxLink(env, hash, fileIdx, name, mine) {
   }
 }
 
+// A sample clip (".../Sample/movie-grp.mkv", "sample.mkv"): never the film; on the whole path, a Sample/ folder too
+const isSample = (f) => /\bsample\b/i.test(String(f.name || ''));
+const DISC_STREAM = 'It\'s a Blu-ray or DVD disc\'s stream: the TV can\'t play it. Pick another release.';
+
 async function linkIn(env, id, fileIdx, name) {
   const t = (await torboxApi(env, `mylist?id=${id}&bypass_cache=true`))?.data;
   if (!t) return { id, error: 'TorBox lost it.', status: 502 }; // id: an add of ours still leaves at night
   if (!t.download_present) return { id, progress: Math.round((t.progress || 0) * 100) };
   const files = t.files || [];
-  const videos = files.filter((f) => VIDEO.test(f.name) && !/\bsample\b/i.test(f.name));
+  const videos = files.filter((f) => VIDEO.test(f.name) && !isSample(f));
   // a pack row of zamunda.life's names its episode (" · S01E05"): that file, or a release's only video
   const tag = String(name).match(/ · S(\d+)E(\d+)$/);
   // its episode, or a file of two that holds it (Avatar's Bulgarian pack: "S03E09-E10": from the 9th)
@@ -1757,6 +1786,10 @@ async function linkIn(env, id, fileIdx, name) {
     || (tag ? videos.find(holdsIt)
       || (videos.length === 1 ? videos[0] : null)
       : videos.sort((a, b) => b.size - a.size)[0]);
+  // a disc's stream picked, or no video but a disc's files (a DVD's .vob, an .iso, AVCHD's .mts: not in VIDEO): 422, with
+  // the files (play keeps the hash when none of them plays), no link asked
+  const disc = file ? DISC_FILE.test(String(file.name)) : !tag && files.some((f) => DISC_FILE.test(String(f.name)));
+  if (disc) return { id, files, file, disc, error: DISC_STREAM, status: 422 };
   if (!file) return { id, error: tag ? `No S${tag[1]}E${tag[2]} in this release.` : 'No video in it.', status: 404 };
   // requestdl takes the key as a parameter (it is built for browser redirects); server to server only
   const dl = await torboxApi(env, `requestdl?token=${encodeURIComponent(env.TORBOX_API_KEY)}&torrent_id=${id}&file_id=${file.id}`);
@@ -1790,6 +1823,13 @@ async function play(request, env, ctx, hash) {
   try {
     const got = await torboxLink(env, hash, Number(q.get('file') ?? -1), q.get('name') || '');
     await played;
+    // A disc's stream (a "BDRemux" that is a lone 00001.m2ts: its name never said, Torrentio gives no file name; a DVD's
+    // .vob): told now, not after DDD fails on it. Kept, so its list shows it as a Disc from then on, only when nothing
+    // in the torrent plays: a pack with .mkv titles beside an .m2ts one (or extra) keeps its rows; a sample doesn't
+    // count (linkIn never picks one either)
+    if (got.disc && !got.files.some((x) => VIDEO.test(String(x.name)) && !DISC_FILE.test(String(x.name)) && !isSample(x))) {
+      await env.DB?.prepare('INSERT OR REPLACE INTO discs (hash, t) VALUES (?, ?)').bind(hash, Date.now()).run().catch(() => {});
+    }
     if (got.error) return corsError(request, got.error, got.status);
     if (got.progress !== undefined) {
       return new Response(JSON.stringify({ progress: got.progress }), {
@@ -1805,7 +1845,9 @@ async function play(request, env, ctx, hash) {
         : rememberAudio(env, hash, got.link, true));
     }
     const point = await resume;
-    const row = env.DB && !kids && playRow(q, hash, got, point.time > 10 && point.percent < 90 ? point.time : 0); // DDD's start (Timeline.startMs)
+    // DDD's start: the point as Timeline.startMs reads it, or the app's own (&from=<s>: Resume at … near the end)
+    const from = /^\d{1,6}$/.test(q.get('from') || '') ? Number(q.get('from')) : null;
+    const row = env.DB && !kids && playRow(q, hash, got, from ?? (point.time > 10 && point.percent < 90 ? point.time : 0));
     const logged = row ? env.DB.prepare(`INSERT INTO play_log (t, tl, card, title, season, episode, hash, release, file, start)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(...row).run().catch(() => {}) : null; // no log beats no film
     const playlist = q.has('series')
@@ -1987,6 +2029,18 @@ async function rememberAudio(env, hash, link, once = false) {
   } catch (e) {
     console.log('audio', hash, String(e));
     return null;
+  }
+}
+
+// The rows Play found to be a disc's stream (play): their hashes (none without the table).
+async function discsKnown(env, hashes) {
+  if (!env.DB || !hashes.length) return new Set();
+  try {
+    const { results } = await env.DB.prepare('SELECT hash FROM discs WHERE hash IN (SELECT value FROM json_each(?))')
+      .bind(JSON.stringify(hashes)).all();
+    return new Set(results.map((r) => r.hash));
+  } catch {
+    return new Set(); // no table yet (audio.sql not applied)
   }
 }
 
@@ -2485,7 +2539,7 @@ const episodeKey = ([s, e], original) => lampaHash(`${s}${s > 10 ? ':' : ''}${e}
 // previous episode).
 async function episodesFrom(request, env, ctx, torrent, files, file, original, link, probe = false, quiet = false) {
   if (!episodeOf(file.short_name || file.name)) return [];
-  const all = files.filter((f) => VIDEO.test(f.name) && !/\bsample\b/i.test(f.name))
+  const all = files.filter((f) => VIDEO.test(f.name) && !isSample(f))
     .map((f) => ({ f, at: episodeOf(f.short_name || f.name) })).filter((x) => x.at)
     .sort((a, b) => a.at[0] - b.at[0] || a.at[1] - b.at[1] || b.f.size - a.f.size)
     .filter((x, i, a) => !i || x.at[0] !== a[i - 1].at[0] || x.at[1] !== a[i - 1].at[1]); // two of one: the bigger
@@ -2494,7 +2548,9 @@ async function episodesFrom(request, env, ctx, torrent, files, file, original, l
   const origin = new URL(request.url).origin;
   await keepLink(ctx, origin, torrent, file.id, link); // DDD's first ask for it costs no TorBox call
   const begin = probe ? 0 : from;
-  return Promise.all(all.slice(begin, begin + 30).map(async (x, i) => {
+  // a disc file (a raw .m2ts: no duration, DDD may not play it) ends the playlist before it, as Play never picks one
+  const disc = all.findIndex((x, i) => i > begin && DISC_FILE.test(String(x.f.name)));
+  return Promise.all(all.slice(begin, Math.min(begin + 30, disc < 0 ? Infinity : disc)).map(async (x, i) => {
     const key = probe || quiet ? '' : episodeKey(x.at, original);
     const prev = !probe && !quiet && from + i > 0 ? episodeKey(all[from + i - 1].at, original) : '';
     const sig = await signed(env, `${torrent}/${x.f.id}/${key}/${prev}`);
@@ -2591,18 +2647,24 @@ async function timeline(request, env) {
     return new Response(JSON.stringify({ timelines }), { headers: json });
   }
   const list = (await request.json().catch(() => ({}))).timelines;
-  const ok = (t) => /^\d{1,10}$/.test(String(t?.hash)) && ['time', 'duration', 'percent'].every((k) => Number.isFinite(t[k]))
-    && (t.updated === undefined || Number.isFinite(t.updated));
+  const stick = isStick(request, env);
+  // the stick's {hash, log: true, end…}: a play that never had a point (DDD failed to start it, no duration): how it
+  // ended goes into the play log, and no resume point is saved (a 0 would win as the newest)
+  const logOnly = (t) => stick && t?.log === true;
+  const ok = (t) => /^\d{1,10}$/.test(String(t?.hash)) && (logOnly(t)
+    || ['time', 'duration', 'percent'].every((k) => Number.isFinite(t[k])) && (t.updated === undefined || Number.isFinite(t.updated)));
   if (!Array.isArray(list) || list.length > 2000 || !list.every(ok)) return corsError(request, 'Bad timeline.', 400);
   const now = Date.now();
   const int = (v) => (Number.isInteger(v) && v > 0 ? v : null);
-  const rows = list.map((t) => ({
+  const point = (t) => ({
     hash: String(t.hash), time: Math.round(t.time), duration: Math.round(t.duration), percent: Math.round(t.percent),
     updated: Math.round(t.updated ?? now), card: /^(movie|tv)_\d+$/.test(t.card) ? t.card : null,
     season: int(t.season), episode: int(t.episode),
-  }));
-  // One query for any number of points (D1's free plan allows 50 queries per request): the rows as one JSON.
-  await env.DB.prepare(`INSERT INTO timeline (hash, time, duration, percent, updated, card, season, episode)
+  });
+  const rows = list.filter((t) => !logOnly(t)).map(point);
+  // One query for any number of points (D1's free plan allows 50 queries per request): the rows as one JSON; none (only
+  // log-only answers): no query
+  if (rows.length) await env.DB.prepare(`INSERT INTO timeline (hash, time, duration, percent, updated, card, season, episode)
     SELECT value->>'hash', value->>'time', value->>'duration', value->>'percent', value->>'updated', value->>'card',
       value->>'season', value->>'episode' FROM json_each(?) WHERE true
     ON CONFLICT (hash) DO UPDATE SET time = excluded.time, duration = excluded.duration, percent = excluded.percent,
@@ -2610,33 +2672,59 @@ async function timeline(request, env) {
       episode = COALESCE(excluded.episode, episode)
     WHERE excluded.updated > timeline.updated`).bind(JSON.stringify(rows)).run();
   // The stick's reports move its plays on (the play log): Lampa's points are only resume points
-  if (isStick(request, env)) {
-    const end = (t) => (/^[a-z_]{1,16}$/.test(t.end || '') ? t.end : null);
-    for (const [i, r] of rows.slice(0, PLAY_LOG_POINTS).entries()) await logReport(env, r, end(list[i]), now).catch(() => {});
+  if (stick) {
+    for (const t of list.slice(0, PLAY_LOG_POINTS)) {
+      const r = logOnly(t) ? { ...point(t), time: null, duration: null, percent: null, updated: null } : point(t);
+      await logReport(env, r, playEnd(t), now).catch(() => {});
+    }
   }
   return new Response(null, { status: 204, headers: corsHeaders(request) });
 }
 
+// How a play ended, from the stick's answer (null each: not said): DDD's end_by ("completion", "user", "limit", "error"),
+// the audio track it played (DDD's audio_track: "Dub|ru|audio/ac3|6"), the languages asked (audio_lang "ru,uk"), the
+// subtitles (subtitle_track, "off"), the speed, and DDD's error (its PlaybackException's code name).
+const playEnd = (t) => {
+  const text = (v, max) => (typeof v === 'string' && v && v.length <= max && !/[\u0000-\u001f]/.test(v) ? v : null);
+  return [/^[a-z_]{1,16}$/.test(t.end || '') ? t.end : null, text(t.audio, 200), /^[a-z,-]{1,40}$/.test(t.lang || '') ? t.lang : null,
+    text(t.sub, 200), Number.isFinite(t.speed) && t.speed > 0 && t.speed <= 16 ? t.speed : null,
+    /^[A-Za-z0-9_ ]{1,80}$/.test(t.error || '') ? t.error : null];
+};
+const PLAY_END = 'end_by = COALESCE(?, end_by), audio = COALESCE(?, audio), lang = COALESCE(?, lang), sub = COALESCE(?, sub), '
+  + 'speed = COALESCE(?, speed), error = COALESCE(?, error)';
+
 // A report of DDD's (a point of the stick's) on the play it belongs to: the newest row of that key started within
 // PLAY_LOG_WINDOW. None and a card: a playlist's next episode (DDD went on by itself), a row of its own with the
-// release of the card's newest play (Play only started the first). end: DDD's end_by, its answer when it closed.
+// release of the card's newest play (Play only started the first), and that play's end_by "next" (it had no answer:
+// DDD went on, not "none came"). end: playEnd's, with its answer when it closed. r's time, duration, percent, updated
+// null: no point (a log-only answer: a start that failed), the row's stay. Only a row that is still its card's newest
+// play: a later episode played yesterday too gets a row of its own, not yesterday's.
 const PLAY_LOG_WINDOW = 12 * 3600e3;
 const PLAY_LOG_POINTS = 5; // the stick sends one a report
 async function logReport(env, r, end, now) {
   const since = now - PLAY_LOG_WINDOW;
-  const update = () => env.DB.prepare(`UPDATE play_log SET time = ?, duration = ?, percent = ?, updated = ?,
-      card = COALESCE(card, ?), season = COALESCE(season, ?), episode = COALESCE(episode, ?), end_by = COALESCE(?, end_by)
-    WHERE id = (SELECT id FROM play_log WHERE tl = ? AND t > ? ORDER BY t DESC LIMIT 1)`)
-    .bind(r.time, r.duration, r.percent, r.updated, r.card, r.season, r.episode, end, r.hash, since).run();
+  const update = () => env.DB.prepare(`UPDATE play_log SET time = COALESCE(?, time), duration = COALESCE(?, duration),
+      percent = COALESCE(?, percent), updated = COALESCE(?, updated),
+      card = COALESCE(card, ?), season = COALESCE(season, ?), episode = COALESCE(episode, ?), ${PLAY_END}
+    WHERE id = (SELECT id FROM play_log WHERE tl = ? AND t > ? ORDER BY t DESC, id DESC LIMIT 1)
+      AND (card IS NULL OR id = (SELECT p.id FROM play_log p WHERE p.card = play_log.card AND p.t > ?
+        ORDER BY p.t DESC, p.id DESC LIMIT 1))`)
+    .bind(r.time, r.duration, r.percent, r.updated, r.card, r.season, r.episode, ...end, r.hash, since, since).run();
   if ((await update()).meta?.changes !== 0 || !r.card) return; // a report a play: one statement
+  if (r.season) {
+    await env.DB.prepare(`UPDATE play_log SET end_by = 'next'
+      WHERE id = (SELECT id FROM play_log WHERE card = ? AND t > ? AND tl <> ? ORDER BY t DESC, id DESC LIMIT 1)
+        AND end_by IS NULL`)
+      .bind(r.card, since, r.hash).run();
+  }
   await env.DB.prepare(`INSERT INTO play_log (t, tl, card, title, season, episode, hash, release, start)
-    SELECT ?, ?, card, title, ?, ?, hash, release, 0 FROM play_log WHERE card = ? AND t > ? ORDER BY t DESC LIMIT 1`)
+    SELECT ?, ?, card, title, ?, ?, hash, release, 0 FROM play_log WHERE card = ? AND t > ? ORDER BY t DESC, id DESC LIMIT 1`)
     .bind(now, r.hash, r.season, r.episode, r.card, since).run();
   await update();
 }
 
 // GET /plays?n=50 (the stick's token) -> {plays: [{t, tl, card, title, season, episode, hash, release, file, start, time,
-// duration, percent, updated, end_by}, ...]}: the play log, newest first (n: 1-500), for reading why plays stop early.
+// duration, percent, updated, end_by, audio, lang, sub, speed, error}, ...]}: the play log, newest first (n: 1-500), for reading why plays stop early.
 // Not the app's (its fields may be null).
 async function playsPage(request, env) {
   if (!isStick(request, env)) return corsError(request, 'Forbidden.', 403);
@@ -2858,10 +2946,149 @@ async function refreshUhd(env, now) {
 // what was played since. Higher in a list counts more; 200+ votes and TMDB 6.5+ only; animation only from animated
 // films (TMDB adds cartoon spin-offs). Lampa's "We recommend to see" (from the history) is left out: the cron can't
 // read CUB.
+// Since 2026-12-28 (research-2026-12-28, "Suggestions"): kids' titles (kidsTitle: their grades, and the ones the play log
+// shows finished, KIDS_PLAYED) seed the household's kids' For you (foryou "kids", Kids mode's Home: /kids/home), never
+// the grown-ups' ("loved Zathura" sat beside The Silence of the Lambs); a title given up on (playLessons) counts as
+// Bad; only what is out on digital (digitalState); one genre at most a third of the row (spread).
 const RECS_KEEP = 7 * 86400e3;
 const RECS_FETCH = 25;
 const NAMELESS = 15;
 const WEIGHT = { 2: 2, 1: 1, '-1': -1 };
+const KIDS_WHO = 'kids'; // foryou's row of the kids' taste: the household's (Kids mode has no account), not a CUB account's
+const KIDS_GENRES = [16, 10751, 10762]; // TMDB's Animation, Family and (series) Kids
+const KIDS_PICKS = 100; // kept as [id, type]: /kids/home shows those its own rules (rating, dub) let through
+const KIDS_PLAYED = 70; // a kids' title played this far (not graded) seeds their For you as Good
+const DROP_UNDER = 40; // a title stopped under this percent…
+const DROP_TRIES = 2; // …in this many sittings, never further, was given up on
+const DROP_APART = 6 * 3600e3; // plays further apart than this are another sitting (three releases tried one evening: one)
+const DIGITAL_DAYS = 120;
+const DIGITAL_AGAIN = 3 * 86400e3;
+const DIGITAL_FETCH = 6;
+const GENRE_SHARE = 1 / 3;
+
+// Every US rating a title has is a kids' one (KIDS_RATINGS), and it has one: TMDB's details with release_dates (a film)
+// or content_ratings (a series) appended. Kids mode's own check (refreshKidsTitle) and the kids' taste (kidsTitle).
+function kidsRated(d, type) {
+  const us = ((type === 'tv' ? d.content_ratings : d.release_dates)?.results || []).filter((x) => x.iso_3166_1 === 'US');
+  const ratings = (type === 'tv' ? us.map((x) => x.rating) : us.flatMap((x) => (x.release_dates || []).map((r) => r.certification)))
+    .filter((r) => r && r !== 'NR');
+  return ratings.length > 0 && ratings.every((r) => KIDS_RATINGS.has(r));
+}
+
+// A kids' title, whose grade or play says what the kids like, not the grown-ups: animation, family or kids, every US
+// rating G or PG (TV-Y..TV-PG). Checked on the real grades 2026-12-28: Zathura, Puss in Boots, Kung Fu Panda, Alvin,
+// Stuart Little, DuckTales are; Knives Out, Inception (PG-13), Harry Potter, Back to the Future (no family genre) aren't.
+function kidsTitle(d, type) {
+  return (d.genres || []).some((g) => KIDS_GENRES.includes(g.id)) && kidsRated(d, type);
+}
+
+// What the play log (plays.sql: the household's stick, no account) teaches: each title's furthest percent, when it was
+// last played, and the titles given up on: stopped under DROP_UNDER % in DROP_TRIES sittings, never further.
+async function playLessons(env) {
+  const rows = (await env.DB.prepare('SELECT card, t, percent FROM play_log WHERE card IS NOT NULL ORDER BY t').all()).results;
+  const furthest = new Map(), sittings = new Map(), last = new Map(), reported = new Map(); // sittings: each one's furthest %
+  for (const r of rows) {
+    last.set(r.card, r.t); // any play, for Watch again
+    // a play with no report yet (percent null: /play makes the row before DDD starts; a failed start, a lost report)
+    // says nothing about the film: not a stop, nor a sitting; sittings are told apart by the reported plays only, so a
+    // failed start doesn't hide the stop minutes after it
+    if (r.percent == null) continue;
+    furthest.set(r.card, Math.max(furthest.get(r.card) ?? 0, Number(r.percent)));
+    const these = sittings.get(r.card) || [];
+    if (!(r.t - reported.get(r.card) < DROP_APART)) these.push(0);
+    these[these.length - 1] = Math.max(these.at(-1), Number(r.percent));
+    sittings.set(r.card, these);
+    reported.set(r.card, r.t);
+  }
+  // given up on: DROP_TRIES sittings under DROP_UNDER %, and the last got no further than the one before (15 % one
+  // evening and 35 % the next is a film watched in short sittings, not one dropped)
+  const dropped = new Set([...sittings].filter(([k, n]) => n.length >= DROP_TRIES && furthest.get(k) < DROP_UNDER
+    && n.at(-1) <= n.at(-2)).map(([k]) => k));
+  return { furthest, dropped, last };
+}
+
+// Whether a recommendation can be watched now: a series once it aired; a film out in cinemas over DIGITAL_DAYS ago
+// (studios' windows to digital are 17-90 days since 2020, so one that old and not out is rare), a newer one when TMDB's
+// release_dates name a digital, physical or TV release (known: the digital table, asked by askDigital); none released
+// yet or no date: not ("Dune: Part Three" and "Practical Magic 2" were in For you on 2026-12-28). 'out', 'not', or
+// 'ask' (not asked lately). A list kept before dates (undefined): out, as before; its seed is asked again within the day.
+// day: digitalDay's, made once a run (thousands of dates are compared as strings).
+function digitalState(type, id, date, day) {
+  if (date === undefined) return 'out';
+  if (!date || date > day.today) return 'not';
+  if (type === 'tv' || date < day.cutoff) return 'out';
+  const k = day.known.get(Number(id));
+  if (k?.out === 1) return 'out';
+  return k && day.now - k.t < DIGITAL_AGAIN ? 'not' : 'ask';
+}
+
+// The digital table read, with the run's today and DIGITAL_DAYS ago as dates.
+async function digitalDay(env, now) {
+  const known = new Map((await env.DB.prepare('SELECT id, out, t FROM digital').all()).results.map((r) => [r.id, r]));
+  const date = (ms) => new Date(ms).toISOString().slice(0, 10);
+  return { known, now, today: date(now), cutoff: date(now - DIGITAL_DAYS * 86400e3) };
+}
+
+// Kids mode's titles rated for kids, as "movie_603" keys (the kids' taste: kidsTitle's other half).
+async function kidsKeys(env) {
+  return new Set((await env.DB.prepare('SELECT type, id FROM kids_titles WHERE ok = 1').all()).results.map((x) => `${x.type}_${x.id}`));
+}
+
+// Films' release_dates, a call each (the caller's budget): kept in the digital table; what failed is asked next run.
+async function askDigital(env, ids, now) {
+  const got = (await Promise.all(ids.map((id) => tmdb(env, `movie/${id}/release_dates`)
+    .then((res) => (res.ok ? res.json() : null))
+    .then((j) => j && { id, t: now, out: (j.results || []).some((c) => (c.release_dates || [])
+      .some((r) => [4, 5, 6].includes(r.type) && Date.parse(r.release_date) <= now)) ? 1 : 0 })
+    .catch(() => null)))).filter(Boolean);
+  if (got.length) {
+    await env.DB.prepare(`INSERT INTO digital (id, out, t) SELECT value->>'id', value->>'out', value->>'t' FROM json_each(?) WHERE true
+      ON CONFLICT (id) DO UPDATE SET out = excluded.out, t = excluded.t`).bind(JSON.stringify(got)).run();
+  }
+  return got;
+}
+
+// What For you takes at all: 200+ votes and TMDB 6.5+ (a recommendation entry: [type, id, votes, rating, …]).
+const ranked = (x) => x[2] >= 200 && x[3] >= 65;
+
+// TMDB's recommendations of the seeds (key -> weight) ranked: higher in a list counts more, ranked() only,
+// skip(key, entry, seed) leaves out the rest. lists: key -> its parsed list (parsed once a run: the 10 ms of CPU).
+// -> {top: keys best first, why: key -> [part, seed, verb], genre}
+function rankRecs(seeds, lists, skip) {
+  const score = new Map(), tie = new Map(), why = new Map(), genre = new Map();
+  for (const [k, w] of seeds) {
+    if (!lists.has(k)) continue;
+    lists.get(k).forEach((x, at) => {
+      const [type, id, , rating, , first] = x;
+      const key = `${type}_${id}`;
+      if (!ranked(x) || skip(key, x, k)) return;
+      const part = w * (1 - at / 40);
+      score.set(key, (score.get(key) || 0) + part);
+      tie.set(key, rating);
+      genre.set(key, first || 0);
+      if (part > 0 && !(why.get(key)?.[0] >= part)) why.set(key, [part, k, w === 2 ? 'loved' : 'liked']);
+    });
+  }
+  const top = [...score].filter(([, x]) => x > 0).sort((a, b) => b[1] - a[1] || tie.get(b[0]) - tie.get(a[0])).map(([k]) => k);
+  return { top, why, genre };
+}
+
+// One genre (TMDB's first) at most GENRE_SHARE of the picks so far (2 while there are few): the others wait at the end,
+// in order, so any first part of the row (/mine shows 20 of the 60) is mixed. Seen 2026-12-28: thrillers on thrillers.
+function spread(keys, genreOf) {
+  const kept = [], later = [], count = new Map();
+  for (const k of keys) {
+    const g = genreOf(k) || 0;
+    const n = count.get(g) || 0;
+    if (g && n >= Math.max(2, Math.floor(GENRE_SHARE * (kept.length + 1)))) later.push(k);
+    else {
+      kept.push(k);
+      count.set(g, n + 1);
+    }
+  }
+  return [...kept, ...later];
+}
+
 async function refreshForYou(env) {
   const now = Date.now();
   // every account with grades; the ones still only in KV (the old home, binding GRADES) move to D1 as gradesOf reads them
@@ -2869,61 +3096,74 @@ async function refreshForYou(env) {
     ...(env.GRADES ? (await env.GRADES.list()).keys.map((k) => k.name) : [])])];
   const graded = await Promise.all(whos.map((w) => gradesOf(env, w)));
   const seedsOf = (g) => Object.keys(g || {}).filter((k) => /^(movie|tv)_\d+$/.test(k) && WEIGHT[g[k]?.g]);
-  const seeds = [...new Set(graded.flatMap(seedsOf))];
-  const have = new Map((await env.DB.prepare('SELECT key, list, t, name FROM recs WHERE key IN (SELECT value FROM json_each(?))')
+  const gradedAnywhere = (k) => graded.some((g) => g?.[k]?.g != null);
+  const [lessons, kidsOk, day] = await Promise.all([playLessons(env), kidsKeys(env), digitalDay(env, now)]);
+  // the play log's seeds, not graded: the ones given up on (Bad) and the finished ones (Good, if they are kids' titles:
+  // a grown-up's film played through says less than a grade; asked all the same, as whether it is a kids' one needs TMDB)
+  const played = [...new Set([...lessons.dropped, ...[...lessons.furthest].filter(([, p]) => p >= KIDS_PLAYED).map(([k]) => k)])]
+    .filter((k) => /^(movie|tv)_\d+$/.test(k) && !gradedAnywhere(k));
+  const seeds = [...new Set([...graded.flatMap(seedsOf), ...played])];
+  const have = new Map((await env.DB.prepare('SELECT key, list, t, name, kids FROM recs WHERE key IN (SELECT value FROM json_each(?))')
     .bind(JSON.stringify(seeds)).all()).results.map((r) => [r.key, r]));
-  // a row from before names (2026-11-28) is asked again too, after the new and the week-old and at most NAMELESS a
-  // run, so the backfill (240+ rows) leaves room for a new grade and for cards (name '': TMDB has none, kept the week)
+  // a row from before names (2026-11-28) or kids (2026-12-28) is asked again too, after the new and the week-old and at
+  // most NAMELESS a run, so the backfill (430+ rows) leaves room for a new grade and for cards (name '': TMDB has none,
+  // kept the week)
   const stale = [], nameless = [];
   for (const k of seeds) {
     const r = have.get(k);
     if (!r || now - r.t > RECS_KEEP) stale.push(k);
-    else if (r.name == null) nameless.push(k);
+    else if (r.name == null || r.kids == null) nameless.push(k);
   }
   const due = [...stale, ...nameless.slice(0, NAMELESS)].slice(0, RECS_FETCH);
   const got = (await Promise.all(due.map((k) => {
     const [type, id] = k.split('_');
-    // the film's details with its recommendations appended: one subrequest, and its English name (Lampa's card in
-    // the grade is in CUB's language)
-    return tmdb(env, `${type}/${id}`, '&append_to_response=recommendations')
+    // the film's details with its recommendations and its ratings appended: one subrequest, its English name (Lampa's
+    // card in the grade is in CUB's language) and whether it is a kids' title
+    return tmdb(env, `${type}/${id}`, `&append_to_response=recommendations,${type === 'tv' ? 'content_ratings' : 'release_dates'}`)
       // gone from TMDB: kept as it was, nameless, for the week (else asked again every hour)
       .then((res) => (res.ok ? res.json() : res.status === 404 ? { gone: true } : null))
-      .then((j) => j?.gone ? { key: k, t: now, name: '', list: have.get(k)?.list || '[]' } : j && {
-        key: k, t: now, name: j.title || j.name || '',
+      .then((j) => j?.gone ? { key: k, t: now, name: '', list: have.get(k)?.list || '[]', kids: have.get(k)?.kids ?? 0 } : j && {
+        key: k, t: now, name: j.title || j.name || '', kids: kidsTitle(j, type) ? 1 : 0,
         list: JSON.stringify((j.recommendations?.results || []).filter((m) => m.id).map((m) => [type, m.id, m.vote_count || 0,
-          Math.round((m.vote_average || 0) * 10), (m.genre_ids || []).includes(16) ? 1 : 0])),
+          Math.round((m.vote_average || 0) * 10), (m.genre_ids || []).includes(16) ? 1 : 0, (m.genre_ids || [])[0] || 0,
+          m.release_date || m.first_air_date || ''])),
       }).catch(() => null);
   }))).filter(Boolean);
   if (got.length) {
-    await env.DB.prepare(`INSERT INTO recs (key, list, t, name) SELECT value->>'key', value->>'list', value->>'t', value->>'name'
-      FROM json_each(?) WHERE true ON CONFLICT (key) DO UPDATE SET list = excluded.list, t = excluded.t, name = excluded.name`)
+    await env.DB.prepare(`INSERT INTO recs (key, list, t, name, kids) SELECT value->>'key', value->>'list', value->>'t', value->>'name',
+        value->>'kids' FROM json_each(?) WHERE true
+      ON CONFLICT (key) DO UPDATE SET list = excluded.list, t = excluded.t, name = excluded.name, kids = excluded.kids`)
       .bind(JSON.stringify(got)).run();
   }
   for (const r of got) have.set(r.key, r);
-  // The run's 50 subrequests (free plan): the recommendations asked above, then the cards the rankings still lack, all
-  // within RECS_FETCH, so follows (10) and the night's drops (13) fit beside it however many accounts there are.
+  const isKids = (k) => kidsOk.has(k) || have.get(k)?.kids === 1;
+  const lists = new Map(seeds.filter((k) => have.has(k)).map((k) => [k, JSON.parse(have.get(k).list)]));
+  // The run's 50 subrequests (free plan): the recommendations asked above, then the recent films' release dates, then the
+  // cards the rankings still lack, all within RECS_FETCH, so follows (10) and the night's drops (13) fit beside it however
+  // many accounts there are.
   const cards = { left: RECS_FETCH - due.length };
+  const asks = new Set();
+  for (const list of lists.values()) {
+    for (const x of list) if (ranked(x) && digitalState(x[0], x[1], x[6], day) === 'ask') asks.add(x[1]); // never taken: never asked
+  }
+  const asking = [...asks].slice(0, Math.max(0, Math.min(DIGITAL_FETCH, cards.left)));
+  cards.left -= asking.length;
+  for (const r of await askDigital(env, asking, now)) day.known.set(r.id, r);
+  const notOut = (x) => digitalState(x[0], x[1], x[6], day) !== 'out';
+  const kidsSeeds = new Map(); // the household's: a title graded in two accounts counts once, at its best grade
   for (const [i, who] of whos.entries()) {
     const g = graded[i] || {};
-    const score = new Map();
-    const tie = new Map();
-    const why = new Map(); // a pick -> [its biggest part, the Loved or Liked film that gave it]: "because you loved Up"
+    const adult = new Map();
     for (const k of seedsOf(g)) {
-      if (!have.has(k)) continue;
-      const animated = (g[k].card?.genre_ids || []).includes(16);
-      JSON.parse(have.get(k).list).forEach(([type, id, votes, rating, cartoon], at) => {
-        const key = `${type}_${id}`;
-        if ((cartoon && !animated) || g[key]?.g != null || votes < 200 || rating < 65) return;
-        const part = WEIGHT[g[k].g] * (1 - at / 40);
-        score.set(key, (score.get(key) || 0) + part);
-        tie.set(key, rating);
-        if (part > 0 && !(why.get(key)?.[0] >= part)) why.set(key, [part, k, WEIGHT[g[k].g] === 2 ? 'loved' : 'liked']);
-      });
+      if (isKids(k)) kidsSeeds.set(k, Math.max(kidsSeeds.get(k) ?? -1, WEIGHT[g[k].g]));
+      else adult.set(k, WEIGHT[g[k].g]);
     }
-    const top = [...score].filter(([, x]) => x > 0).sort((a, b) => b[1] - a[1] || tie.get(b[0]) - tie.get(a[0]))
-      .slice(0, 60).map(([k]) => k.split('_'));
-    const picked = (await englishCards(env, top.map(([type, id]) => [type, Number(id)]), top.map(() => null), cards)).filter(Boolean);
-    const because = Object.fromEntries(top.map(([type, id]) => {
+    for (const k of played) if (lessons.dropped.has(k) && !isKids(k)) adult.set(k, -1);
+    const { top, why, genre } = rankRecs(adult, lists, (key, x, seed) => (x[4] && !(g[seed]?.card?.genre_ids || []).includes(16))
+      || g[key]?.g != null || lessons.dropped.has(key) || notOut(x));
+    const best = spread(top, (k) => genre.get(k)).slice(0, 60).map((k) => k.split('_'));
+    const picked = (await englishCards(env, best.map(([type, id]) => [type, Number(id)]), best.map(() => null), cards)).filter(Boolean);
+    const because = Object.fromEntries(best.map(([type, id]) => {
       const [, seed, verb] = why.get(`${type}_${id}`) || [];
       const name = seed && have.get(seed)?.name; // TMDB's English
       return [`${type}_${id}`, name && `${verb} ${name}`];
@@ -2932,6 +3172,326 @@ async function refreshForYou(env) {
       ON CONFLICT (who) DO UPDATE SET cards = excluded.cards, t = excluded.t, why = excluded.why`)
       .bind(who, JSON.stringify(picked), now, JSON.stringify(because)).run();
   }
+  // the kids' For you: their grades (above) and plays; cartoons welcome; [id, type] only, /kids/home has the cards
+  for (const k of played) if (isKids(k)) kidsSeeds.set(k, lessons.dropped.has(k) ? -1 : 1);
+  if (!whos.length) return;
+  const { top } = rankRecs(kidsSeeds, lists, (key, x) => gradedAnywhere(key) || lessons.dropped.has(key) || notOut(x));
+  await env.DB.prepare(`INSERT INTO foryou (who, cards, t, why) VALUES (?, ?, ?, '{}')
+    ON CONFLICT (who) DO UPDATE SET cards = excluded.cards, t = excluded.t`)
+    .bind(KIDS_WHO, JSON.stringify(top.slice(0, KIDS_PICKS).map((k) => [Number(k.split('_')[1]), k.split('_')[0]])), now).run();
+}
+
+// The curator (research-2026-12-28, "Suggestions"): Home rows chosen for one account from candidates the worker already
+// has, never free-form (a free model "recommended" graded titles 8 times of 8 on 2026-12-28; asked to choose from a
+// given list it can't). The hourly cron's GET /curate/refresh (the worker's own call: its own 50 subrequests) makes per
+// account (curated.sql in foryou.sql), once a night (CURATE_HOUR) or each hour until its rows are made:
+// - the pool: For you's 60, New in 4K's newest UHD_POOL, and up to GEMS_MAX less-known recommendations of the Loved and
+//   Liked (under GEM_VOTES votes, TMDB 7+, out on digital); never what was graded, marked, played to 90 % or given up on
+//   (the play log), nor a kids' title (theirs is Kids mode's). /mine leaves out what CUB's history has played since.
+// - Because you loved X (BECAUSE_ROWS), from the newest Loved grown-up film with ROW_MIN usable recommendations.
+// - Watch again: Loved grown-up films with no timeline point and no play for WATCH_AGAIN_AFTER (not ones marked Not
+//   interested or Finish later; Watched it is fine), a different dozen a day
+//   (by id, the start moved on a row's worth daily: lampaHash of day + id kept each id length in id order).
+// - the LLM's CURATED_ROWS rows with a reason each for a title
+//   ("Because you loved Knives Out", "Hidden gems"), checked by curatedRows: candidates only, each once, FRANCHISE_MAX a
+//   franchise, GEM_SHARE under GEM_VOTES votes.
+// Search's Tonight themes choose from the same pool when the home server doesn't answer (themeFromPool).
+// Subrequests: CURATE_FETCH TMDB cards (all accounts), one LLM call an account a night, ~8 D1 queries an account.
+const CURATE_FETCH = 30;
+const CURATE_HOUR = 2; // UTC: the night's quiet hour (Kids' titles aren't refreshed then)
+const CURATE_EVERY = 20 * 3600e3;
+const CURATED_ROWS = 2; // with BECAUSE_ROWS and Watch again: 48 cards at most more on Home (review 2: Posters' near-screen
+// walk and showMine's rebuild grow with the cards; Home was 160)
+const CURATED_CARDS = 12; // a row: Home's memory is its views (posters only near the screen), so the new rows stay short
+const ROW_MIN = 4;
+const POOL_MAX = 150;
+const UHD_POOL = 40;
+const GEMS_MAX = 50;
+const GEM_VOTES = 5000;
+const GEM_SHARE = 0.3;
+const FRANCHISE_MAX = 2;
+const WATCH_AGAIN_AFTER = 365 * 86400e3;
+const BECAUSE_ROWS = 1; // from the newest Loved with ROW_MIN usable recommendations
+const CLAUDE_MODEL = 'claude-haiku-5-5';
+const CLAUDE_MS = 25000;
+
+// A franchise, near enough without asking TMDB for collections: the title before a colon or dash, without a number at
+// the end, its first two words ("Harry Potter and the…", "Toy Story 3", "Avatar: The Way of Water" → avatar).
+function franchise(name) {
+  return String(name || '').toLowerCase().split(/:| - | – /)[0].replace(/\s+(part|chapter|vol\.?|volume)\s+\w+$/, '')
+    .replace(/\s+(\d+|[ivx]+)$/, '').replace(/[^\p{L}\p{N} ]+/gu, ' ').trim().split(/\s+/)
+    .filter((w) => !['the', 'a', 'an'].includes(w)).slice(0, 2).join(' ');
+}
+
+// A model's answer of rows ({rows: [{title, ids}]}) made safe: only candidates' ids (pool: [[key, card, votes]]), each
+// title once, FRANCHISE_MAX of a franchise in all rows, CURATED_CARDS a row, rows of ROW_MIN or more; then, while under
+// GEM_SHARE of the picks have under GEM_VOTES votes, the last well-known picks give way to the pool's unused gems.
+// -> [[title, [Home card]]]
+// Home's own rows' titles, which the app may act on ("For you", "Continue browsing"…), and the nightly "Because you
+// loved X" (its X changes after the night's rows were made): never a curated row's title, nor one title twice.
+const HOME_TITLES = ['Continue browsing', 'For you', 'New in 4K', 'My list', 'Finish later', 'Rate what you watched', 'Watch again'];
+const titleKey = (t) => String(t).trim().toLowerCase();
+const ownTitle = (t) => HOME_TITLES.some((h) => titleKey(h) === titleKey(t)) || titleKey(t).startsWith('because you loved');
+function curatedRows(said, pool) {
+  const byKey = new Map(pool.map((p) => [p[0], p]));
+  const titles = new Set();
+  const used = new Set(), franchises = new Map();
+  const fits = (p, more = new Map()) => (franchises.get(franchise(p[1][2])) || 0) + (more.get(franchise(p[1][2])) || 0) < FRANCHISE_MAX;
+  const take = (p) => {
+    used.add(p[0]);
+    franchises.set(franchise(p[1][2]), (franchises.get(franchise(p[1][2])) || 0) + 1);
+    return p;
+  };
+  const out = [];
+  for (const r of (Array.isArray(said?.rows) ? said.rows : []).slice(0, 2 * CURATED_ROWS)) { // a refused row: the next
+    if (out.length === CURATED_ROWS) break;
+    // a refused title takes nothing: no franchise counted for it
+    if (typeof r?.title !== 'string' || !r.title.trim() || ownTitle(r.title) || titles.has(titleKey(r.title))) continue;
+    const title = r.title.trim().slice(0, 60);
+    // the row's picks with its own franchise count, taken only once it reaches ROW_MIN: a short row takes nothing
+    const picks = [], own = new Map();
+    for (const id of Array.isArray(r?.ids) ? r.ids : []) {
+      const p = byKey.get(String(id));
+      if (!p || used.has(p[0]) || picks.includes(p) || !fits(p, own) || picks.length >= CURATED_CARDS) continue;
+      own.set(franchise(p[1][2]), (own.get(franchise(p[1][2])) || 0) + 1);
+      picks.push(p);
+    }
+    if (picks.length < ROW_MIN) continue;
+    out.push([title, picks.map(take)]);
+    titles.add(titleKey(title));
+  }
+  const gem = (p) => p[2] > 0 && p[2] < GEM_VOTES;
+  const want = Math.ceil(GEM_SHARE * out.reduce((n, [, ps]) => n + ps.length, 0));
+  let gems = out.reduce((n, [, ps]) => n + ps.filter(gem).length, 0);
+  const spare = pool.filter((p) => gem(p) && !used.has(p[0]));
+  for (let r = out.length - 1; r >= 0; r--) {
+    const ps = out[r][1];
+    for (let i = ps.length - 1; i >= 0 && gems < want; i--) {
+      if (gem(ps[i])) continue;
+      while (spare.length && !fits(spare[0])) spare.shift();
+      if (!spare.length) break;
+      ps[i] = take(spare.shift());
+      gems++;
+    }
+  }
+  return out.map(([title, ps]) => [title, ps.map((p) => p[1])]);
+}
+
+// The pool as the model reads it: "m603 | The Matrix (1999) | 26000 votes".
+const poolLines = (pool) => pool.map(([key, c, votes]) => `${key} | ${c[2]}${c[3] ? ` (${c[3]})` : ''} | ${votes ? `${votes} votes${votes < GEM_VOTES ? ' (gem)' : ''}` : 'votes unknown'}`)
+  .join('\n');
+
+// What the model knows of the viewer: the newest Loved, Liked and Disliked (original titles with the year), as
+// /voice/taste; keep(key) chooses which (the grown-ups' only).
+function tasteLines(g, keep) {
+  const name = (c = {}) => {
+    const n = c.original_title || c.original_name || c.title || c.name;
+    const y = String(c.release_date || c.first_air_date || '').slice(0, 4);
+    return n && (y ? `${n} (${y})` : n);
+  };
+  const list = (test, n) => Object.entries(g).filter(([k, v]) => keep(k) && Number.isInteger(v?.g) && test(v.g))
+    .sort(([, a], [, b]) => (b.t || 0) - (a.t || 0)).slice(0, n).map(([, v]) => name(v.card)).filter(Boolean).join('; ');
+  return [['Loved', list((x) => x === 2, 40)], ['Liked', list((x) => x === 1, 20)], ['Disliked', list((x) => x <= 0, 15)]]
+    .filter(([, l]) => l).map(([t, l]) => `${t}: ${l}`).join('\n');
+}
+
+const CURATE_PROMPT = [
+  'You choose films and series for the home screen of one household that watches on a TV.',
+  'Choose ONLY from the candidates listed, by their id (like m603 or t1399). Never name or invent another title.',
+  `Make ${CURATED_ROWS} rows of about ${CURATED_CARDS} titles each, no title twice.`,
+  'Give each row a short title (under 40 characters) that says why these fit this viewer, e.g. "Clever mysteries", "Hidden gems", "Something new for you". Not "Because you loved …": the home screen has those rows already.',
+  `At least ${Math.round(GEM_SHARE * 100)}% of all picks must be marked (gem). At most ${FRANCHISE_MAX} titles of one franchise or collection in all rows.`,
+  'Answer with JSON only: {"rows": [{"title": "...", "ids": ["m603", "t1399"]}]}',
+].join('\n');
+
+const THEME_PROMPT = [
+  'You choose films and series for one household\'s request (a mood or a theme for tonight) from a list of candidates.',
+  'Choose ONLY from the candidates listed, by their id (like m603 or t1399). Never name or invent another title.',
+  `Up to ${CURATED_CARDS}, the best fit first; leave out the ones that don't fit the request.`,
+  'Answer with JSON only: {"ids": ["m603", "t1399"]}',
+].join('\n');
+
+// Workers AI's READS (voice search's model and askModel's fallback): {o, said} with said its answer as text or parsed
+// ({response}, or, seen 2026-11-28 from the same model, OpenAI's {choices: [{message: {content}}]}); said '' on a failure
+// or past ms.
+async function readsRun(env, messages, maxTokens, ms) {
+  const o = await upTo(env.AI.run(READS, { messages, max_tokens: maxTokens }), ms, null)
+    .catch((e) => (console.log('model', String(e)), null));
+  return { o, said: o?.response ?? o?.choices?.[0]?.message?.content ?? '' };
+}
+
+// The time each model may take: the night's curator has minutes; a Tonight theme has the stick's 30 s for the CUB check,
+// both models and voice's own reading after them (voiceFind: THEME_SPENT), so a hung Anthropic leaves time for the rest.
+const CURATE_MS = { claude: CLAUDE_MS, ai: 30000 };
+const THEME_MS = { claude: 8000, ai: 8000 };
+const THEME_ALL = 26000; // a theme's own models and the free-form reading after them, at most (the stick waits 30 s)
+const THEME_LAST = 3000; // less than this left: "not understood" rather than a reading that can't finish
+
+// An LLM's answer as text: Anthropic's Messages API when the worker has ANTHROPIC_API_KEY (CLAUDE_MODEL; low effort:
+// choosing from a list), else (or when it fails or is past ms.claude) Workers AI's READS, at most ms.ai. -> {text, by} or null.
+// ms.until (optional): a time both must end by.
+async function askModel(env, system, user, maxTokens, ms) {
+  const upto = (most) => (ms.until ? Math.min(most, ms.until - Date.now()) : most);
+  if (env.ANTHROPIC_API_KEY && upto(ms.claude) > 0) {
+    try {
+      const res = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+        body: JSON.stringify({ model: CLAUDE_MODEL, max_tokens: maxTokens, system, messages: [{ role: 'user', content: user }],
+          output_config: { effort: 'low' } }),
+        ...within(upto(ms.claude)),
+      });
+      const j = res.ok ? await res.json() : null;
+      if (!j) console.log('claude', res.status);
+      else if (j.stop_reason === 'refusal') console.log('claude refused');
+      else return { text: (j.content || []).filter((b) => b.type === 'text').map((b) => b.text).join(''), by: 'claude' };
+    } catch (e) {
+      console.log('claude', String(e));
+    }
+  }
+  if (!env.AI || upto(ms.ai) <= 0) return null;
+  const { said } = await readsRun(env, [{ role: 'system', content: system }, { role: 'user', content: user }], maxTokens, upto(ms.ai));
+  return said === '' ? null : { text: typeof said === 'object' ? JSON.stringify(said) : String(said), by: 'workers-ai' };
+}
+
+// An account's grades with only what the curator reads (the grade, when, the card's names, dates and genres), picked
+// out by D1: the whole Lampa cards (465 with their overviews) aren't parsed every hour. {"movie_603": {g, t, card}}
+async function gradeFields(env, who) {
+  await moveKv(env, who);
+  const card = ['original_title', 'title', 'original_name', 'name', 'release_date', 'first_air_date'];
+  const rows = (await env.DB.prepare(`SELECT card AS k, v->>'$.g' AS g, v->>'$.t' AS t, ${card.map((f) => `v->>'$.card.${f}' AS ${f}`).join(', ')},
+    v->'$.card.genre_ids' AS genres FROM grades WHERE who = ?`).bind(who).all()).results;
+  return Object.fromEntries(rows.map((r) => [r.k, { g: r.g, t: r.t,
+    card: { ...Object.fromEntries(card.filter((f) => r[f] != null).map((f) => [f, r[f]])), genre_ids: JSON.parse(r.genres || '[]') } }]));
+}
+
+async function refreshCurated(env, now) {
+  const accounts = (await env.DB.prepare(`SELECT f.who, f.cards, c.rows, c.picked, c.by FROM foryou f
+    LEFT JOIN curated c ON c.who = f.who WHERE f.who != ?`).bind(KIDS_WHO).all()).results;
+  if (!accounts.length) return;
+  const [lessons, kidsOk, day, uhd, marks] = await Promise.all([playLessons(env), kidsKeys(env), digitalDay(env, now),
+    env.DB.prepare('SELECT type, id, card FROM uhd WHERE card IS NOT NULL ORDER BY t DESC, pos LIMIT 100').all().then((r) => r.results),
+    env.DB.prepare('SELECT who, card, mark FROM marks').all().then((r) => r.results)]);
+  const budget = { left: CURATE_FETCH };
+  const night = new Date(now).getUTCHours() === CURATE_HOUR;
+  for (const a of accounts) {
+    // the whole rebuild (pool, Because you loved, Watch again, the model) once a night, or until its rows are made: the
+    // other hours' runs would spend the 10 ms of CPU and TMDB's cards on the same answer
+    if (!night && a.picked) continue;
+    const g = await gradeFields(env, a.who);
+    const seeds = Object.keys(g).filter((k) => /^(movie|tv)_\d+$/.test(k) && WEIGHT[g[k]?.g] > 0);
+    const have = new Map((await env.DB.prepare('SELECT key, list, name, kids FROM recs WHERE key IN (SELECT value FROM json_each(?))')
+      .bind(JSON.stringify(seeds)).all()).results.map((r) => [r.key, r]));
+    const isKids = (k) => kidsOk.has(k) || have.get(k)?.kids === 1;
+    const adult = seeds.filter((k) => have.has(k) && !isKids(k));
+    const lists = new Map(adult.map((k) => [k, JSON.parse(have.get(k).list)])); // parsed once: the run's 10 ms of CPU
+    const marked = new Set(marks.filter((m) => m.who === a.who).map((m) => m.card));
+    const away = (k) => g[k]?.g != null || marked.has(k) || lessons.dropped.has(k) || (lessons.furthest.get(k) ?? 0) >= 90 || kidsOk.has(k);
+    const votes = new Map();
+    for (const k of adult) for (const [type, id, v] of lists.get(k)) votes.set(`${type}_${id}`, v);
+    const pool = [], inPool = new Set();
+    const add = (type, id, card, v) => {
+      const k = `${type}_${id}`;
+      if (!card || away(k) || inPool.has(k)) return false;
+      inPool.add(k);
+      pool.push([`${type[0]}${id}`, card, v ?? votes.get(k) ?? 0]);
+      return true;
+    };
+    for (const c of JSON.parse(a.cards || '[]')) add(c[1], c[0], c);
+    let fresh = 0;
+    for (const r of uhd) if (fresh < UHD_POOL && add(r.type, r.id, JSON.parse(r.card))) fresh++;
+    const gems = new Map();
+    for (const k of adult) {
+      lists.get(k).forEach(([type, id, v, rating, , , date], at) => {
+        const key = `${type}_${id}`;
+        if (v < 200 || v >= GEM_VOTES || rating < 70 || away(key) || digitalState(type, id, date, day) !== 'out') return;
+        gems.set(key, (gems.get(key) || 0) + WEIGHT[g[k].g] * (1 - at / 40));
+      });
+    }
+    const gemKeys = [...gems].sort((x, y) => y[1] - x[1]).slice(0, GEMS_MAX).map(([k]) => k.split('_'));
+    // Because you loved X and Watch again: their cards with the gems'.
+    // The newest Loved first; one with under ROW_MIN usable recommendations gives way to the next. (More rows: /mine
+    // shows each card once.)
+    const because = [];
+    for (const k of adult.filter((x) => g[x].g === 2 && have.get(x).name).sort((x, y) => (g[y].t || 0) - (g[x].t || 0))) {
+      if (because.length === BECAUSE_ROWS) break;
+      const these = lists.get(k).filter((x) => {
+        const [type, id, , , cartoon, , date] = x;
+        return ranked(x) && !away(`${type}_${id}`)
+          && !(cartoon && !(g[k].card?.genre_ids || []).includes(16)) && digitalState(type, id, date, day) === 'out';
+      }).slice(0, CURATED_CARDS);
+      if (these.length < ROW_MIN) continue;
+      because.push([have.get(k).name, these.map(([type, id]) => [type, Number(id)])]);
+    }
+    // Watch again: not one marked Not interested or Finish later (Watched it is what Watch again is about)
+    const shelved = new Set(marks.filter((m) => m.who === a.who && (m.mark === 'thrown' || m.mark === 'scheduled')).map((m) => m.card));
+    const loved = Object.entries(g).filter(([k, v]) => /^movie_\d+$/.test(k) && v?.g === 2 && !isKids(k) && !shelved.has(k));
+    const hashes = loved.map(([, v]) => lampaHash(v.card?.original_title || v.card?.title || ''));
+    const recent = new Set((await env.DB.prepare('SELECT hash FROM timeline WHERE updated > ? AND hash IN (SELECT value FROM json_each(?))')
+      .bind(now - WATCH_AGAIN_AFTER, JSON.stringify(hashes)).all()).results.map((r) => r.hash));
+    // a different dozen a day: by id, the start moved on by a row's worth each day (twice that taken: some lack a card)
+    const eligible = loved.filter(([k], i) => !recent.has(hashes[i]) && !(lessons.last.get(k) > now - WATCH_AGAIN_AFTER))
+      .map(([k]) => Number(k.split('_')[1])).sort((x, y) => x - y);
+    const start = eligible.length ? (Math.floor(now / 86400e3) * CURATED_CARDS) % eligible.length : 0;
+    const again = [...eligible.slice(start), ...eligible.slice(0, start)].slice(0, 2 * CURATED_CARDS).map((id) => ['movie', id]);
+    const wanted = [...gemKeys.map(([type, id]) => [type, Number(id)]), ...because.flatMap(([, l]) => l), ...again];
+    const found = await englishCards(env, wanted, wanted.map(() => null), budget);
+    const cardOfKey = new Map(wanted.map(([type, id], i) => [`${type}_${id}`, found[i]]));
+    gemKeys.forEach(([type, id]) => add(type, Number(id), cardOfKey.get(`${type}_${id}`)));
+    pool.splice(POOL_MAX);
+    const cardsOf = (list) => list.map(([type, id]) => cardOfKey.get(`${type}_${id}`)).filter(Boolean);
+    const extra = [...because.map(([name, l]) => [`Because you loved ${name}`, cardsOf(l)]),
+      ['Watch again', cardsOf(again).slice(0, CURATED_CARDS)]].filter(([, l]) => l.length >= ROW_MIN);
+    let { rows, picked, by } = a;
+    if ((night || !picked) && !(now - picked < CURATE_EVERY) && pool.length >= ROW_MIN * CURATED_ROWS) {
+      const said = await askModel(env, CURATE_PROMPT, `${tasteLines(g, (k) => !isKids(k))}\n\nCandidates:\n${poolLines(pool)}`, 4000, CURATE_MS);
+      const made = said && curatedRows(jsonIn(said.text), pool);
+      if (made?.length) [rows, picked, by] = [JSON.stringify(made), now, said.by];
+      else console.log('curate: no rows', a.who, said?.by, said?.text?.length); // asked again next hour while none were made
+    }
+    await env.DB.prepare(`INSERT INTO curated (who, rows, extra, pool, t, picked, by) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (who) DO UPDATE SET rows = excluded.rows, extra = excluded.extra, pool = excluded.pool, t = excluded.t,
+        picked = excluded.picked, by = excluded.by`)
+      .bind(a.who, rows ?? null, JSON.stringify(extra), JSON.stringify(pool), now, picked ?? null, by ?? null).run();
+  }
+}
+
+// Kids' candidates for Tonight's "With the kids": their For you first, then Kids mode's most popular titles, all with a dub.
+async function kidsPool(env) {
+  const [mine, titles] = await Promise.all([env.DB.prepare('SELECT cards FROM foryou WHERE who = ?').bind(KIDS_WHO).first(),
+    env.DB.prepare('SELECT type, id, card FROM kids_titles WHERE ok = 1 AND (bg = 1 OR ru = 1) ORDER BY pop DESC LIMIT 300').all()
+      .then((r) => r.results)]);
+  const byKey = new Map(titles.map((r) => [`${r.type}_${r.id}`, r]));
+  const order = [...JSON.parse(mine?.cards || '[]').map(([id, type]) => `${type}_${id}`), ...byKey.keys()];
+  return [...new Set(order)].filter((k) => byKey.has(k)).slice(0, POOL_MAX)
+    .map((k) => [`${k[0]}${k.split('_')[1]}`, JSON.parse(byKey.get(k).card), 0]);
+}
+
+// Tonight's themes when the home server didn't answer (/voice/find's theme, no understanding): the account's pool (or
+// the kids') and the model picks from it, so a graded title can't come back however the model reads "never" (the free
+// model returned 8 graded titles of 8 on 2026-12-28). On my services stays free-form: its candidates are the services'
+// rows in the taste. null: no pool or no picks (the free-form way then).
+// null: free-form. The holiday theme too: a pool chosen by taste holds few Christmas films, discover finds them.
+const THEME_POOLS = { 'With the kids': 'kids', 'On my services': null, 'New Year and Christmas films': null };
+async function themeFromPool(request, env, theme, text, taste, started) {
+  if (!env.DB || THEME_POOLS[theme] === null) return null;
+  const who = await cubUser(request, env);
+  let pool = THEME_POOLS[theme] === 'kids' ? await kidsPool(env)
+    : who ? JSON.parse((await env.DB.prepare('SELECT pool FROM curated WHERE who = ?').bind(who).first())?.pool || '[]') : [];
+  const not = new Set(text.split('. Not: ').slice(1).join('').split('; ').map((s) => s.trim().toLowerCase()).filter(Boolean));
+  const gone = new Set(who ? (await env.DB.prepare(`SELECT card FROM grades WHERE who = ?1 AND v->>'$.g' IS NOT NULL
+    UNION SELECT card FROM marks WHERE who = ?1`).bind(who).all()).results.map((r) => r.card) : []);
+  pool = pool.filter(([, c]) => !gone.has(`${c[1]}_${c[0]}`) && !not.has(String(c[2]).toLowerCase()));
+  if (pool.length < ROW_MIN) return null;
+  const said = await askModel(env, THEME_PROMPT, `${withTaste(text, taste)}\n\nCandidates:\n${poolLines(pool)}`, 2000,
+    { ...THEME_MS, until: started + THEME_ALL - THEME_LAST }); // after a slow CUB, less: the stick waits 30 s
+  const ids = jsonIn(said?.text || '')?.ids;
+  const byKey = new Map(pool.map((p) => [p[0], p]));
+  const seen = new Set();
+  const results = (Array.isArray(ids) ? ids : []).map(String).filter((k) => byKey.has(k) && !seen.has(k) && seen.add(k))
+    .slice(0, CURATED_CARDS).map((k) => [...byKey.get(k)[1], -1]);
+  // fewer than a row's worth: the free-form way (TMDB discover adds to it) is the better answer
+  return results.length >= ROW_MIN ? voiceAnswer(request, { intent: 'recommend', by: said.by, open: false, results }) : null;
 }
 
 // Kids mode (kids.sql). What it may show is worked out ahead, never at Home time (a rating and a dub asked per title
@@ -2944,7 +3504,7 @@ async function refreshForYou(env) {
 // zamunda.life, the tracker and the addon never get more than 6 titles at once, as in a run of 1. Subrequests here, at
 // most: 4 TMDB pages + 24 calls of its own + 7 D1 queries = 35 of the 50 (Cloudflare counts D1 apart, but it's counted).
 // The bound is the 32 Worker invocations a request (the cron's, its whole tree) may make: the cron, /top10/refresh,
-// /kids/refresh and its 24 = 27 (calls past 32 throw). D1 writes a run: the pages' new or week-old titles (80 at
+// /kids/refresh and its 24, /curate/refresh = 28 (calls past 32 throw). D1 writes a run: the pages' new or week-old titles (80 at
 // most), then 1 a batch of 6 and 1 a title asked. Not at 01-04 UTC (dropProbeAdds and New in 4K fill those runs).
 const KIDS_LISTS = [ // [type, query, pages]: films by TMDB's own certification (the lists' other ratings fall at the check)
   ['movie', '&certification_country=US&certification.lte=PG&with_genres=16%7C10751&vote_count.gte=100&sort_by=popularity.desc', 7],
@@ -2960,6 +3520,7 @@ const KIDS_AGAIN = 14 * 86400e3;
 const KIDS_SEEN = 7 * 86400e3;
 const KIDS_LANGS = { BG: ['bg', 'Bulgarian'], RU: ['ru', 'Russian'] };
 const KIDS_ROW = 20;
+const KIDS_FOR_YOU_MIN = 4; // fewer: no For you row
 
 async function refreshKids(env, now) {
   const { n, fresh } = await env.DB.prepare('SELECT COUNT(*) n, TOTAL(checked = 0) fresh FROM kids_titles').first();
@@ -3002,10 +3563,7 @@ async function refreshKidsTitle(env, type, id) {
   const res = await tmdb(env, `${type}/${id}`, `&append_to_response=external_ids,${type === 'tv' ? 'content_ratings' : 'release_dates'}`, 'bg-BG');
   if (!res.ok) throw new Error(`TMDB ${res.status}`);
   const d = await res.json();
-  const us = ((type === 'tv' ? d.content_ratings : d.release_dates)?.results || []).filter((x) => x.iso_3166_1 === 'US');
-  const ratings = (type === 'tv' ? us.map((x) => x.rating) : us.flatMap((x) => (x.release_dates || []).map((r) => r.certification)))
-    .filter((r) => r && r !== 'NR');
-  const ok = Number(ratings.length > 0 && ratings.every((r) => KIDS_RATINGS.has(r)));
+  const ok = Number(kidsRated(d, type));
   const [bg, ru] = ok ? await Promise.all([
     kidsBulgarian(env, type, name, year).catch((e) => (console.log('kids bg', id, String(e)), null)),
     kidsRussian(env, type, d.external_ids?.imdb_id || d.imdb_id).catch((e) => (console.log('kids ru', id, String(e)), null))]) : [null, null];
@@ -3054,15 +3612,24 @@ const kidsJson = (request, body, cache = 'no-store') => new Response(JSON.string
 // first language, then the next one's that the first doesn't have. An hour in the stick's cache, as Home's (each title
 // is checked again when it opens); not kept while there is nothing yet.
 async function kidsHome(request, env) {
-  const { results } = await env.DB.prepare(`SELECT type, card, bg, ru FROM kids_titles WHERE ok = 1 AND (bg = 1 OR ru = 1)
-    ORDER BY pop DESC LIMIT 600`).all();
-  const had = new Set();
-  const rows = kidsLangs(request).flatMap((l) => {
+  const [{ results }, picks] = await Promise.all([env.DB.prepare(`SELECT type, id, card, bg, ru FROM kids_titles
+    WHERE ok = 1 AND (bg = 1 OR ru = 1) ORDER BY pop DESC LIMIT 600`).all(),
+  env.DB.prepare('SELECT cards FROM foryou WHERE who = ?').bind(KIDS_WHO).first()]);
+  const langs = kidsLangs(request);
+  // For you: the kids' taste (refreshForYou: their grades and plays in the grown-up mode), held to the same rules as
+  // the rows below: rated for kids and a dub in one of the languages; the rows below don't repeat them
+  const byKey = new Map(results.map((r) => [`${r.type}_${r.id}`, r]));
+  const mine = JSON.parse(picks?.cards || '[]').map(([id, type]) => byKey.get(`${type}_${id}`))
+    .filter((r) => r && langs.some((l) => kidsHas(r, l))).slice(0, KIDS_ROW);
+  const own = mine.length >= KIDS_FOR_YOU_MIN;
+  const had = new Set(own ? mine : []);
+  const rows = langs.flatMap((l) => {
     const these = results.filter((r) => kidsHas(r, l) && !had.has(r));
     these.forEach((r) => had.add(r));
     return [[`In ${KIDS_LANGS[l][1]}`, 'movie'], [`Series in ${KIDS_LANGS[l][1]}`, 'tv']].map(([title, type]) =>
       [title, these.filter((r) => r.type === type).slice(0, KIDS_ROW).map((r) => JSON.parse(r.card))]);
   }).filter(([, cards]) => cards.length);
+  if (own) rows.unshift(['For you', mine.map((r) => JSON.parse(r.card))]);
   return kidsJson(request, { rows }, rows.length ? 'max-age=3600' : 'no-store');
 }
 
@@ -3171,7 +3738,8 @@ async function extLearned(env) {
 // "coming": [[date, card, what, state], ...], the app's Coming up.
 // A graded film is watched: out of My list, Finish later and Continue browsing; a graded series may be
 // watched on, so only "not mine" (skip) takes it out.
-// Rows: Continue browsing, For you, New in 4K (both made by the hourly cron), My list, Finish later, Rate what you watched.
+// Rows: Continue browsing, the curator's rows (refreshCurated), For you, New in 4K (both made by the hourly cron), Because
+// you loved X, My list, Finish later, Rate what you watched, Watch again.
 // Continue browsing: Lampa's (favorite.js continues): the series in the history, newest first, 19 at most; here
 // also the films being watched (3 min in, under 90 %: the timeline; shorter is a try of a release, ~2 min of its
 // sound and picture; their film page still resumes from 10 s), which Lampa's main screen leaves out. Out of it:
@@ -3189,12 +3757,12 @@ async function mine(request, env) {
     console.warn('mine db', e.message);
     return [];
   }) : []);
-  const [dump, ours, graded, picks, uhd, follows, told, learned] = await Promise.all([cubApi(request, 'bookmarks/dump'),
+  const [dump, ours, graded, picks, uhd, follows, told, learned, curated] = await Promise.all([cubApi(request, 'bookmarks/dump'),
     db('SELECT card, mark FROM marks WHERE who = ?', who), env.DB ? gradeValues(env, who).catch(() => null) : null,
     db('SELECT cards, why FROM foryou WHERE who = ?', who), db('SELECT type, id, card FROM uhd WHERE card IS NOT NULL ORDER BY t DESC, pos LIMIT 100'),
     db('SELECT person, name, coming FROM follows WHERE who = ?', who),
     db('SELECT t, card, head, line FROM news WHERE who = ? AND t > ? ORDER BY t DESC LIMIT ?', who, Date.now() - NEWS_DAYS * 86400e3,
-      NEWS_MAX), extLearned(env)]);
+      NEWS_MAX), extLearned(env), db('SELECT rows, extra FROM curated WHERE who = ?', who)]);
   if (!dump || !Array.isArray(dump.bookmarks)) return corsError(request, 'CUB unavailable.', 502);
   const marks = {};
   for (const b of dump.bookmarks) if (MARKS.includes(b.type) && /^(movie|tv)$/.test(b.card_type)) marks[`${b.card_type}_${b.card_id}`] = b.type;
@@ -3280,10 +3848,37 @@ async function mine(request, env) {
   // For you and New in 4K (the hourly cron's): without what you played, graded or marked
   const played = new Set(all.map(keyOf));
   const unseen = (type, id) => !played.has(`${type}_${id}`) && !(`${type}_${id}` in grades) && !marks[`${type}_${id}`];
-  const forYou = JSON.parse(picks[0]?.cards || '[]').filter((c) => unseen(c[1], c[0])).slice(0, 20);
+  // The curator's rows (refreshCurated): its picks first, then For you without them, New in 4K, Because you loved X;
+  // each card once in them, a row of ROW_MIN at least. Watch again: Loved films not played in Lampa for a year either
+  // (CUB's history; the cron knows only the timeline and the play log).
+  const onHome = new Set();
+  // a row's cards kept, checked (min) and claimed in one pass: a later row never shows what an earlier one does
+  const newOnHome = (cards, keep, max, min = 0) => {
+    const these = cards.filter((c) => keep(c) && !onHome.has(`${c[1]}_${c[0]}`)).slice(0, max);
+    if (these.length < min) return [];
+    these.forEach((c) => onHome.add(`${c[1]}_${c[0]}`));
+    return these;
+  };
+  const rowsOf = (rows, keep) => rows.map(([title, cards]) => [title, newOnHome(cards, keep, CURATED_CARDS, ROW_MIN)])
+    .filter(([, cards]) => cards.length);
+  const unseenCard = (c) => unseen(c[1], c[0]);
+  const picked = rowsOf(JSON.parse(curated[0]?.rows || '[]'), unseenCard);
+  const forYou = newOnHome(JSON.parse(picks[0]?.cards || '[]'), unseenCard, 20);
   const why = JSON.parse(picks[0]?.why || '{}'); // For you's "loved Up": the row's title says it while one is focused
   const because = Object.fromEntries(forYou.map((c) => [`${c[1]}_${c[0]}`, why[`${c[1]}_${c[0]}`]]).filter(([, b]) => b));
-  const in4k = uhd.filter((r) => unseen(r.type, r.id)).slice(0, 20).map((r) => JSON.parse(r.card));
+  const in4k = uhd.filter((r) => unseen(r.type, r.id) && !onHome.has(`${r.type}_${r.id}`)).slice(0, 20) // 20 parsed, not 100
+    .map((r) => JSON.parse(r.card));
+  in4k.forEach((c) => onHome.add(`${c[1]}_${c[0]}`));
+  const lastPlayed = new Map();
+  for (const b of all) if (!lastPlayed.has(keyOf(b))) lastPlayed.set(keyOf(b), Number(b.time) || 0); // newest first
+  const extra = JSON.parse(curated[0]?.extra || '[]');
+  const watchAgain = (c) => grades[`${c[1]}_${c[0]}`] === 2 && !['thrown', 'scheduled'].includes(marks[`${c[1]}_${c[0]}`])
+    && !(lastPlayed.get(`${c[1]}_${c[0]}`) > Date.now() - WATCH_AGAIN_AFTER);
+  const [loved, again] = [[], []];
+  for (const [title, cards] of extra) {
+    const kept = rowsOf([[title, cards]], title === 'Watch again' ? watchAgain : unseenCard);
+    (title === 'Watch again' ? again : loved).push(...kept);
+  }
   // A series tile's line in Continue browsing: its episode to go on with, the one after
   // the furthest watched, aired: "S3 E5 · up next", or "S1 E7 · 12m left" while it is being watched.
   const nextOf = new Map();
@@ -3372,8 +3967,8 @@ async function mine(request, env) {
   const rank = ['out', 'waiting', 'airs', 'film']; // a day's: out first
   coming.sort((a, b) => (a[0] || '9').localeCompare(b[0] || '9') || rank.indexOf(a[3]) - rank.indexOf(b[3]));
   const rows = [];
-  for (const [title, cards] of [['Continue browsing', continuing.map(cardFor)], ['For you', forYou], ['New in 4K', in4k],
-    ...lists.slice(1).map(([title, l]) => [title, l.map(cardFor)])]) {
+  for (const [title, cards] of [['Continue browsing', continuing.map(cardFor)], ...picked, ['For you', forYou], ['New in 4K', in4k],
+    ...loved, ...lists.slice(1).map(([title, l]) => [title, l.map(cardFor)]), ...again]) {
     if (cards.length) rows.push([title, cards]);
   }
   const left = {}, percent = {}; // percent: how far in, for the app's Continue tile bar
@@ -3746,18 +4341,27 @@ async function voiceDiscover(env, d) {
 }
 
 async function voiceFind(request, env) {
+  const started = Date.now();
   if (!isStick(request, env)) return corsError(request, 'Forbidden.', 403);
   const ask = await request.json().catch(() => null);
   const text = String(ask?.text || '').trim().slice(0, 1000); // a theme's "Not: ..." makes it longer than speech
   let understood = ask?.understood && typeof ask.understood === 'object' ? ask.understood : null;
+  // a Tonight theme without the home server's understanding: chosen from the candidates the worker has (themeFromPool)
+  if (!understood && text && typeof ask?.theme === 'string') {
+    // a D1 failure (or no curated table: setup.sh not run) is the free-form way too
+    const picked = await themeFromPool(request, env, ask.theme, text, ask.taste, started)
+      .catch((e) => (console.log('theme', String(e)), null));
+    if (picked) return picked;
+  }
+  // the reading below gets what is left of a theme's time (CUB's mirrors and the pool's models spent the rest)
+  const left = typeof ask?.theme === 'string' ? THEME_ALL - (Date.now() - started) : VOICE_MS;
+  if (!understood && text && left < THEME_LAST) return corsError(request, 'Not understood.', 502);
   const by = understood ? 'claude' : 'workers-ai';
   const t0 = Date.now();
   const ran = Boolean(!understood && text && env.AI); // the model asked here: its time in Server-Timing
   if (ran) {
-    const o = await env.AI.run(READS, { messages: [{ role: 'system', content: voicePrompt() }, { role: 'user', content: withTaste(text, ask.taste) }],
-      max_tokens: 600 }).catch((e) => (console.log('voice model', String(e)), null)); // the JSON: under 400 tokens
-    // {response} as text or parsed, or (seen 2026-11-28 from the same model) OpenAI's {choices: [{message: {content}}]}
-    const said = o?.response ?? o?.choices?.[0]?.message?.content ?? '';
+    const { o, said } = await readsRun(env, [{ role: 'system', content: voicePrompt() },
+      { role: 'user', content: withTaste(text, ask.taste) }], 600, Math.min(VOICE_MS, left)); // the JSON: under 400 tokens
     understood = typeof said === 'object' ? said : jsonIn(String(said));
     if (!understood) { // its shape and why it stopped, not the titles
       console.log('voice model said', Object.keys(o || {}), String(said).length, o?.usage?.completion_tokens,
@@ -3790,6 +4394,7 @@ async function voiceFind(request, env) {
 // What a recommendation knows of the viewer (voice-prompt.json reads it): the request, then "About the viewer:" and
 // /voice/taste's text. Capped: a long one only slows the model.
 const TASTE_MAX = 6000;
+const VOICE_MS = 20000; // the model's reading at most (3.7-4.9 s with the taste, measured 2026-11-28): inside the stick's 30 s
 const withTaste = (text, taste) => (typeof taste === 'string' && taste.trim() ? `${text}\n\nAbout the viewer:\n${taste.slice(0, TASTE_MAX)}` : text);
 
 // GET /voice/taste?country=BG (the stick's token and CUB sign-in) -> {taste}: the newest of the films and series graded
@@ -3888,6 +4493,9 @@ export default {
         !night && env.SELF && env.SELF.fetch('https://self/kids/refresh', { headers: { 'X-Play-Token': env.PLAY_TOKEN } })
           .catch((e) => console.log('kids', String(e))),
         refreshFollows(env, event.scheduledTime).catch((e) => console.log('follows', e)),
+        // the curator's rows (refreshCurated: For you's of the hour before); the LLM's once a night
+        env.SELF && env.SELF.fetch(`https://self/curate/refresh?t=${event.scheduledTime}`, { headers: { 'X-Play-Token': env.PLAY_TOKEN } })
+          .catch((e) => console.log('curate', String(e))),
         night && dropProbeAdds(env, event.scheduledTime).catch((e) => console.log('adds', e))]);
     }
     return TITLE_CRONS[event.cron] ? refreshTitles(env, TITLE_CRONS[event.cron]) : undefined;
@@ -3928,6 +4536,12 @@ async function route(request, env, ctx) {
     if (!env.DB) return corsError(request, 'No database.', 503);
     const done = await refreshTop10(env, url.searchParams.get('country') || '');
     return new Response(JSON.stringify(done), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+  }
+  if (path === '/curate/refresh' && request.method === 'GET') { // the worker's own call (the hourly cron)
+    if (!isStick(request, env)) return corsError(request, 'Forbidden.', 403);
+    if (!env.DB) return corsError(request, 'No database.', 503);
+    await refreshCurated(env, Number(url.searchParams.get('t')) || Date.now());
+    return new Response(null, { status: 204 });
   }
   if (path === '/search' && request.method === 'GET') return search(request, env);
   if (/^\/kids\//.test(path) && !env.DB) return corsError(request, 'No database.', 503);

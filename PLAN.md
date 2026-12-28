@@ -616,6 +616,121 @@ shaping; custom-drawn rows would only save Java heap, which is 3–6 MB (log row
     35 subrequests at most, 27 of the cron's 32 Worker invocations; again every two weeks); rated by every US certification a title has, dubs as `/streams` would list them (zamunda.life cached or
     seeded; the addon's 🇷🇺 seeded). "PG or 12" on the board is the US rating up to PG only: TMDB's other countries aren't asked.
 
+14. **Suggestions** (research-2026-12-28 part 2, "Recommended order" 1–4; built 2026-12-28, not on the stick or deployed yet).
+    Each claim checked first against the code and D1:
+    - **14a. The kids' taste apart.** Checked: For you seeded from every grade (no kids' split in `refreshForYou`); 98 graded
+      titles are in `kids_titles` (Pixar, Ghibli, Kung Fu Panda…), Zathura isn't (PG family, not in the lists' pages);
+      grades' cards carry no genres (51 of 465), so the rule needs TMDB. Rule (`kidsTitle`): Animation, Family or Kids and
+      every US rating G/PG/TV-Y..TV-PG (`kidsRated`, now shared with Kids mode's own check), asked in the seed's existing
+      TMDB call (release_dates/content_ratings appended: no new subrequest), kept in `recs.kids` (old rows asked again at
+      NAMELESS a run, ~1.5 days), or in `kids_titles` with ok = 1. On the real grades (/card): Zathura, Puss in Boots, Kung
+      Fu Panda, Alvin, DuckTales, Stuart Little, Spy Kids, Benedict Society are kids'; Knives Out, Inception, Harry Potter,
+      Back to the Future, Guardians aren't (Spider-Verse and Howl's Moving Castle are, PG animation, as Kids mode lists
+      them). Kids' grades (best of the household's accounts) and kids' titles the play log shows played to 70 % seed
+      foryou "kids" (the household's: Kids mode has no account; [id, type] only), which /kids/home shows first as
+      "For you" (4+), held to Kids' rules (rated for kids, a dub in the languages asked), not repeated in the rows below.
+    - **14b. Curated rows.** The hourly cron's own call `GET /curate/refresh` (its own 50 subrequests; 28 of the 32
+      invocations with Kids' 24) per account: a pool of ≤150 (For you's 60, New in 4K's newest 40, up to 50 less-known
+      recommendations of the Loved/Liked: 200–5,000 votes, TMDB 7+, out on digital), never graded, marked, played to 90 %
+      or given up on, nor a kids' title; once a night (02 UTC, or while none were made) the LLM gets the taste (newest
+      Loved/Liked/Disliked, grown-ups' only) and the pool's ids and answers 3 rows with a reason each; `curatedRows`
+      keeps only pool ids, each once, ≤2 per franchise (the title's first two words before a colon or number: no TMDB
+      collections, which would cost a call each), ≥30 % under 5k votes (the last well-known picks give way to unused gems),
+      12 a row, 4+. LLM: Anthropic's Messages API (`CLAUDE_MODEL` claude-haiku-5-5, low effort) when the secret
+      `ANTHROPIC_API_KEY` exists (not set yet), else or on its failure Workers AI's Llama 3.3 70B (voice's). D1 `curated`
+      (foryou.sql). /mine: the curator's rows right after Continue browsing, titled by their reason; For you, New in 4K and
+      the rest without their cards (each card once on Home). **Tonight**: checked: the fallback model gets the taste and
+      answers titles free-form (graded ones came back); now a theme without the home server's answer is sent with its
+      label (`Voice.findBody` "theme") and the CUB sign-in, and the worker (`themeFromPool`) has the model choose from the
+      account's pool minus graded, marked and "Not:" titles ("With the kids": the kids' For you, then Kids mode's popular
+      titles with a dub); On my services and spoken requests stay as they were; the home server's path is unchanged.
+    - **14c. For you fixes.** Checked: Dune: Part Three (18 Dec, cinemas) and Practical Magic 2 were in For you; nothing
+      read the play log. Out on digital (`digitalState`): a series once aired; a film over 120 days after its release
+      (studios' digital windows are 17–90 days), a newer one only when TMDB's release_dates have type 4/5/6 (D1 `digital`,
+      ≤6 asks a run inside For you's 25, again every 3 days); no date or later: not. Given up on (`playLessons`): stopped
+      under 40 % in 2 sittings (plays 6 h apart: The Gentlemen's 6 releases one evening is one sitting), never further:
+      a Bad seed (−1) and never picked (on the real log only Wildwood so far; played titles already left For you through
+      CUB's history, so the gain is the negative signal). Per genre: TMDB's first genre at most a third of the picks so far
+      (2 while short), the rest wait at the end (`spread`; grown-ups' only: the kids' are mostly animation).
+    - **14d. Watch again, Because you loved X.** In the same curator run: Watch again = Loved grown-up films (not kids')
+      with no timeline point and no play for a year (/mine also drops one CUB's history played this year), a different 12 a
+      day; Because you loved X = the three newest Loved grown-up films' kept TMDB recommendations (For you's bar, out on
+      digital), 12 a row, under New in 4K; Watch again last.
+    - **Memory**: up to 3 + 3 + 1 rows more on Home, 12 cards each (84 cards at most, cut by the each-card-once rule).
+      Posters load only near the screen (rule 2), so a row costs its card views (~a few KB each), not bitmaps; not
+      measured on the stick yet (`tools/measure.sh` when the TV is free).
+    - Tests: worker/native.test.js (the split, drops, digital, genre cap, kids Home row, curator rows and checks, Anthropic
+      and its fallback, Tonight's pool), app VoiceTest (the theme in /voice/find's body). Deploy needs `./setup.sh` (the
+      ALTER for `recs.kids`, tables `digital` and `curated`).
+    - **Review 1** (tools/review.sh, 2026-12-28): Home's rows are kept, checked (4+) and claimed in one pass, so a row
+      never shrinks under 4 after the check, and the cron gives a film shared by two "Because you loved" lists to the first;
+      a play with no report (percent null: a failed start, a lost report) is no stop; a curated row named as one of Home's
+      own, as "Because you loved …" or twice is refused (the prompt's example title that matched those rows is gone, and
+      a refused row lets the next one in); a theme's models have 8 s each (Anthropic aborted, Workers AI given up) and
+      one past 14 s answers "not understood" instead of a second model call, inside the stick's 30 s; the curator's
+      models 25/30 s. Efficiency: the release dates are asked only for films For you would take (200+ votes, 6.5+), each
+      list is parsed once a run, the dates are compared as strings made once a run, the pool's keys are a Set; shared
+      `readsRun` (Workers AI) and `kidsKeys`. Rows: kept at 3 + 3 + 1 of 12 (84 cards at most, fewer after each card
+      once): a card is a few views, posters load near the screen only; to measure with `tools/measure.sh`.
+    - **Review 2** (2026-12-28): Home's extra rows cut to 2 curated + 1 "Because you loved" + Watch again (48 cards at
+      most, was 84: Posters' near-screen walk and showMine's rebuild grow with Home's 160 cards; still to measure). Watch
+      again is by id with the start moved on 12 a day (Lampa's hash of day + id is linear, so it kept ids in order and
+      showed the same ones); sittings are told apart by reported plays only (a failed start no longer hides the 5 % stop
+      after it); "Because you loved" comes from the newest Loved with 4 usable films and one with fewer takes none; a
+      theme needs 4 picks from the pool (else free-form, whose discover adds), the holiday theme is free-form, and the
+      free-form reading after a theme's pool gets only what is left of 26 s (CUB's mirrors and both models included);
+      a refused curated title takes no franchise count; New in 4K parses its 20 only; Anthropic's call uses `within`.
+    - **Review 3** (passed, notes fixed 2026-12-28): given up on also needs the last sitting to get no further than the
+      one before (15 % then 35 % is a film watched in short sittings); a theme's D1 failure (or no `curated` table) is the
+      free-form way, not a 500; the pool's models end by what is left of the theme's 26 s (`askModel`'s `until`); the
+      curator reads only the grade fields it needs from D1 (`gradeFields`), not 465 whole cards an hour; a curated row
+      takes its picks only once it reaches 4; `inBecause` gone (one row); `extra` split once.
+    - **Merged review** (with step 15, 2026-12-28): the curator's whole rebuild (pool, Because you loved, Watch again,
+      the model) runs once a night, or each hour until an account's rows are made (other hours repeated the same answer
+      on the 10 ms of CPU); Watch again leaves out Not interested and Finish later only (Watched it is its point), in the
+      cron and /mine; a series' playlist (`episodesFrom`) ends before the first disc file (.m2ts/.mts/.vob/.iso), and
+      skips samples with `isSample`.
+15. **Plays that fail, after the research of 2026-12-28** (docs of the research repo, items 1, 4, 7, 8), built 2026-12-28, not
+    yet on a stick; needs `worker/setup.sh` (play_log's new columns, the `discs` table) and the DDD fork's play-error build.
+    - **The play log says how a play ended and what it played.** DDD's answer had only completion/limit/user, even after
+      its own error, and with no duration `Playing.saved()` returned null and nothing was posted: a failed start looked
+      like a quick Back ("0/0m null", The Duchess 12-23). The fork now answers `end_by` "error" with `error_code` and
+      `error_name` (`player.playerError` at close). The app posts every answer: with no point to save, a log-only entry
+      (`{hash, log: true, end…}`: no resume point, a 0 would win as the newest), and with each answer the audio track DDD
+      played, the `audio_lang` asked (kept in the "playing" file), the subtitles, the speed. Worker: play_log's `audio`,
+      `lang`, `sub`, `speed`, `error` (setup.sh's ALTERs), in `GET /plays`; a playlist's next episode ends the play before
+      it with `end_by` "next", so null means no answer came. Review 1: one UPDATE for points and log-only answers
+      (COALESCE over the point's columns), so a later episode that fails to start gets its row too, and a report moves a
+      row only while it is its card's newest play (yesterday's E2 isn't today's).
+    - **Files the stick won't play.** A file name ending .m2ts/.mts (Blu-ray's BDAV, which Media3 doesn't read: DDD's own
+      comment), .vob or .iso is a Disc; not .ts (plain MPEG-TS plays). The Duchess's "BDRemux 1080p" has no file name in
+      Torrentio's answer (checked 12-28), so the name can't tell: `/play` sees TorBox's `00001.m2ts`, answers 422 "a disc's
+      stream: pick another" at once (four tries before) and keeps the hash (`discs`, audio.sql): its rows are a Disc from
+      then on (only when nothing else in the torrent plays: a pack's .mkv titles keep their rows, Review 2), and the page's ▶ Play
+      drops that pick (`Playback.discs`, `Sources.refused`). Review 3: refusals are kept by torrent and file
+      (`Sources.refusal`), and the automatic picks pass them over (`Sources.best`, `Kids.find`, the ≡ sheet), so a refused
+      .m2ts title in a pack the worker keeps isn't picked on every press; a sample.mkv beside a disc's .m2ts doesn't
+      count as something that plays. A log-only answer doesn't read /mine again (no point changed). Review 4: a sample is
+      one by its whole path (a Sample/ folder; `isSample`, shared with linkIn); a torrent with no video Play knows but a
+      disc's files (a DVD's .vob, an .iso) gets the same 422 and `discs` row, not "No video in it.", and no link is asked
+      for a disc; Continue's autoplay and Coming up's "Cached" pass refusals over; Kids' Play drops a second OK before its
+      search. A release naming a
+      stereo layout gets a "3D" badge, last and never picked (`Sources.plays`, the worker's `unplayable` for Kids):
+      HSBS, HOU, Half-SBS, halfOU, BD3D, стереопара, 3D-Video alone; the ambiguous SBS, OU, side by side, over under only
+      with a 3D/3Д within 40 characters (Review 1: "Side by Side" 2012, Korea's SBS, "TOUT OU RIEN"). "3D" alone doesn't
+      count ("Step Up 3D", "Кот Гром … в 3Д"'s 2D release). The House of Magic's two 3D releases (OverUnder, halfOU) are 3D.
+    - **Resume near the end.** Shang-Chi 12-27: Back at 7310 of 7941 s (92 %), then Play started it over (≥ 90 % is Watched,
+      as Lampa) and it was scrubbed to the end. A film played to 90 % or more within two days, with a minute or more left
+      after its point (`Timeline.nearEnd`; the point's `updated` is now kept), shows Continue as "Resume at 2:01:50" (its
+      last source, from that point; `&from=` keeps the play log's start right) and Watch beside it as "Start over".
+      A film DDD played to its very end has nothing after its point and isn't offered. Kids mode too (Review 2: a child
+      after the credits): its points keep `updated` ("600 5400 11 <ms>"), and Resume starts there (`Kids.startMs`).
+    - **A second OK right after DDD starts is dropped** (`Timeline.secondPress`, 2 s). The Grinch 12-26: two Play rows
+      1.7 s apart, DDD's reports all on the second: `m.asking` ends with the link, and until DDD's window covers ours a
+      second press asks for another link (and a second row, which took the first one's reports). Loki S1E1 12-25 was not
+      one (5.7 s after an answer).
+    - Not done: stall reporting (item 5) needs counting in DDD's buffering, not a small change.
+
 ## Needs from you
 
 - A TMDB key (free account at themoviedb.org): copy the "API Read Access Token" (the "API Key" also works),

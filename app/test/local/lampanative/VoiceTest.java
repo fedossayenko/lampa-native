@@ -44,11 +44,15 @@ class VoiceTest {
     void testBodies() throws Exception {
         assert Voice.understandBody("фильм \"Дюна\"", "").equals("{\"text\":\"фильм \\\"Дюна\\\"\"}") : Voice.understandBody("фильм \"Дюна\"", "");
         assert new JSONObject(Voice.understandBody("x", "Loved: Dune (2021)")).getString("taste").equals("Loved: Dune (2021)");
-        assert Voice.findBody("x", null, "").equals("{\"text\":\"x\"}") : "no answer from Claude: the worker reads it";
-        assert new JSONObject(Voice.findBody("x", null, "Loved: Dune")).getString("taste").equals("Loved: Dune")
+        assert Voice.findBody("x", null, "", null).equals("{\"text\":\"x\"}") : "no answer from Claude: the worker reads it";
+        assert new JSONObject(Voice.findBody("x", null, "Loved: Dune", null)).getString("taste").equals("Loved: Dune")
             : "no Claude: the worker's model gets the taste";
-        String with = Voice.findBody("x", "{\"intent\":\"title\",\"candidates\":[]}", "Loved: Dune");
+        String with = Voice.findBody("x", "{\"intent\":\"title\",\"candidates\":[]}", "Loved: Dune", "Scare me");
         assert !new JSONObject(with).has("taste") : "Claude had it already";
+        assert !new JSONObject(with).has("theme") : "Claude understood the theme: nothing for the worker to choose";
+        // a Tonight theme without Claude Code: its label, so the worker chooses from the account's candidates
+        assert new JSONObject(Voice.findBody("A scary film", null, "", "Scare me")).getString("theme").equals("Scare me");
+        assert !new JSONObject(Voice.findBody("A scary film", null, "", null)).has("theme") : "a spoken request isn't a theme";
         assert with.contains("\"understood\":{") && with.contains("\"intent\":\"title\"") : with;
         assert Voice.heard("{\"text\":\" Дом дракона. \"}").equals("Дом дракона.");
         assert Voice.heard("{}").isEmpty();
@@ -82,7 +86,7 @@ class VoiceTest {
         assert Voice.understood("{\"intent\":\"find\"}").equals("{\"intent\":\"find\"}");
         assert Voice.understood("<html>login</html>") == null && Voice.understood("") == null;
         assert Voice.understood("[1]") == null;
-        Voice.findBody("dune", Voice.understood("sorry, try later"), ""); // null: no "understood" key, no exception
+        Voice.findBody("dune", Voice.understood("sorry, try later"), "", null); // null: no "understood" key, no exception
     }
 
     void testShown() throws Exception {
