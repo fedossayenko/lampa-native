@@ -127,7 +127,7 @@ Settings opens at most every four hours, and its APK when you press OK on Update
      `/learn/progress`. Its Learn button (`/learn/status`, `/learn/queue`) is hidden for now: `LEARN_BUTTON` in
      `FilmPage.java`. No extension, no line.
    - Skip times: `worker/set-theintrodb-key.sh` (TheIntroDB, more requests a day).
-   - A home server: `worker/home-server/` has Claude Code for voice search, Story so far (`voice-claude.py`), a film's notes
+   - A home server: `worker/home-server/` has Claude Code for voice search (`voice-claude.py`), a film's notes
      (`film_notes.py`, beside it) and Ask about this moment (`ask.py`; needs `ffmpeg` for the frame and
      `~/.lampa-intros/worker`; an OpenSubtitles API key in `~/.lampa-intros/opensubtitles_key`, optional, for files without
      text subtitles to read), an intro finder by sound (`intro-detect.py`) and the weekly episode ratings

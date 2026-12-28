@@ -3,7 +3,8 @@
 # plain SDK tools (no Gradle).
 # Optional, in the environment or app/local.env (not in git):
 #   HOME_SERVER=host:port   a computer at home running worker/home-server/voice-claude.py (Claude for voice search
-#                           and Story so far): plain http to that host only. Without it both features are off.
+#                           and a film's notes): plain http to that host only. Without it both are off (Story so far's
+#                           recap comes from the worker's /recap).
 #   UPDATE_REPO=owner/name  whose GitHub releases Settings → Update offers: only for a build signed with those releases'
 #                           key (release.yml sets it; a rebuild to compare with a release needs the same). Without it the
 #                           app never asks GitHub and has no Update row.

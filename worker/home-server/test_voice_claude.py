@@ -30,7 +30,6 @@ real_understand = vc.understand  # setUp replaces it; one test runs the real one
 
 class Checks(unittest.TestCase):
     def setUp(self):
-        self.gate = threading.Event()
         token = tempfile.NamedTemporaryFile('w', delete=False)
         token.write('abc\n')
         token.close()
@@ -39,13 +38,11 @@ class Checks(unittest.TestCase):
         vc.seen.clear()
         self.asked = []
         vc.understand = lambda text, taste='': (self.asked.append((text, taste)), {'intent': 'title'})[1]
-        vc.recap = lambda o: (self.gate.wait(3), 'x' * 400)[1]
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), vc.Handler)
         self.port = self.server.server_address[1]
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
-        self.addCleanup(self.gate.set)
         self.last = 0
 
     def stamp(self):
@@ -90,17 +87,6 @@ class Checks(unittest.TestCase):
         with socket.create_connection(('127.0.0.1', self.port), timeout=5) as s:
             s.sendall(b'POST /understand HTTP/1.0\r\nContent-Length: -1\r\n\r\n')
             self.assertIn(b' 413 ', s.recv(200))
-
-    def test_one_recap_per_key_at_a_time(self):
-        first = []
-        t = threading.Thread(target=lambda: first.append(self.post('/recap', {'key': 'tv_1 S1E1'})))
-        t.start()
-        time.sleep(0.5)
-        self.assertEqual(self.post('/recap', {'key': 'tv_1 S1E1'}), 429)
-        self.gate.set()
-        t.join()
-        self.assertEqual(first, [200])
-        self.assertEqual(self.post('/recap', {'key': 'tv_1 S1E1'}), 200, 'free again')
 
     def test_note_is_signed_too_and_small(self):
         was, vc.film_notes.handle = vc.film_notes.handle, lambda o, answer: answer(200, o)

@@ -184,6 +184,9 @@ public class Main extends Activity {
     volatile long refusedAt; // when the streams addon last refused the worker (Sources.refusedLately); 0: never
     static int alive; // Mains in this process (UI thread): AskActivity ends one that has none
     String updateRepo; // the build's UPDATE_REPO, "owner/name" ("" made by hand): whose releases Settings → Update offers
+    // Story so far's recaps being written (UI thread): "id/season/episode language" -> the row that shows it, the newest
+    // sheet's. A sheet opened again meanwhile waits for the same one instead of asking the worker again.
+    final Map<String, TextView> recapping = new HashMap<>();
     String homeServer; // the build's HOME_SERVER, "host:port" ("" none): Claude for voice search and a film's notes
     // Whether it answers (askHomeUp, askHome's connection): the last answer and its time (elapsedRealtime, 0: not asked yet)
     volatile boolean homeAnswers;
@@ -918,7 +921,7 @@ public class Main extends Activity {
 
     // Whether the home server answers: one GET in the background (voice-claude.py answers any, 501) when a feature asks
     // and the last answer is old (Voice.homeOld: "down" sooner than "up"), one at a time. A computer that is off (the old
-    // Mac, from 12-10) then costs no wait: voice waited 3 s, Story so far and a film's notes 5, and DDD opened as its Ask
+    // Mac, from 12-10) then costs no wait: voice waited 3 s, a film's notes 5, and DDD opened as its Ask
     // player, whose mic key went to an Ask that couldn't answer. On the UI thread too (what a sheet shows, how DDD
     // opens): the last answer; false until the first one.
     synchronized boolean homeLooksUp() {
@@ -1418,6 +1421,9 @@ public class Main extends Activity {
         list.addView(recap);
         list.addView(ux.section("Last time"));
         String lang = Sources.storyLang(langs());
+        String language = Settings.language(lang);
+        String key = c.id() + "/" + upto[0] + "/" + upto[1] + " " + language;
+        boolean asking = recapping.put(key, summary) == null; // else the one being written comes here
         // its own thread, as play()'s: the recap may take a minute the first time, and one of the pool's three would
         // sit there while posters and pages queue behind it
         thread("story", () -> {
@@ -1446,15 +1452,17 @@ public class Main extends Activity {
                     list.addView(r);
                 }
             });
+            if (!asking) return;
             String text = null;
-            try { // ~5-60 s the first time (a reasoning model, and the translation); 135 s at most on the worker
-                text = new JSONObject(new String(read(Film.recapUrl(c, upto[0], upto[1], Settings.language(lang)), null,
+            try { // ~5-60 s the first time (a reasoning model, and the translation); 140 s at most on the worker
+                text = new JSONObject(new String(read(Film.recapUrl(c, upto[0], upto[1], language), null,
                     150000), StandardCharsets.UTF_8)).getString("text");
             } catch (IOException | JSONException e) {
                 Log.w(TAG, "story so far: no recap", e);
+            } finally {
+                String shown = text != null ? text : "No recap this time: the episodes below.";
+                ui.post(() -> recapping.remove(key).setText(shown));
             }
-            String shown = text != null ? text : "No recap this time: the episodes below.";
-            ui.post(() -> summary.setText(shown));
         });
     }
 

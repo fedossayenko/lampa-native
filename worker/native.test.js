@@ -4845,7 +4845,9 @@ test('hourly cron: its whole tree\'s Worker invocations, counted, 30 at most of 
 
 // Story so far's recap: Wikipedia's summaries (the season's page; the series' page under its "Season 1" heading, not
 // Reception's), TMDB's overview where it has none, nothing after the last episode watched; a name the summaries don't
-// have asked once more, then refused; the English recap translated, kept in D1 and read from there.
+// have asked once more, then refused (a sentence's first word too); a namesake's season page ("Show series 2", not
+// linking to the article) left out; the English recap kept as soon as it passes, so a failed translation or another
+// language costs one model call; the translation kept in D1 and read from there; a language's name in any letters.
 test('recap: written from the episodes up to the last one watched, names checked, translated and kept', async () => {
   const list = (eps) => `{{Episode table|episodes=${eps.map(([n, title, sum]) => `
 {{Episode list
@@ -4855,7 +4857,9 @@ test('recap: written from the episodes up to the last one watched, names checked
  |ShortSummary = ${sum}<ref>{{cite web|url=x}}</ref>
 }}`).join('')}}}`;
   const pages = {
-    'Show season 2': list([[1, 'Two', "Ana meets '''Bo''' on [[Mars]]."], [2, 'Three', 'Bo{{nbsp}}lies.'], [3, 'Four', 'Bo dies.']]),
+    'Show season 2': 'The second season of [[Show (TV series)|Show]].\n== Episodes ==\n' + list([[1, 'Two', "Ana meets '''Bo''' on [[Mars]]."], [2, 'Three', 'Bo{{nbsp}}lies.'], [3, 'Four', 'Bo dies.']]),
+    'Show series 2': 'The second series of the British [[Show (British TV series)|Show]].\n'
+      + list([[1, 'Kit', 'Kit meets Lu.'], [2, 'Lu', 'Lu leaves.']]),
     'Show (TV series)': `== Episodes ==\n=== Season 1 (2020) ===\n${list([[2, 'One b', 'Ana finds the ship.']])}
 == Reception ==\n=== Season 1 ===\nCritics liked it.`,
   };
@@ -4868,29 +4872,41 @@ test('recap: written from the episodes up to the last one watched, names checked
     if (u.hostname === 'www.wikidata.org') return Response.json({ entities: { Q9: { sitelinks: { enwiki: { title: 'Show (TV series)' } } } } });
     const titles = u.searchParams.get('titles').split('|');
     wiki.push(titles);
-    return Response.json({ query: { pages: titles.filter((t) => pages[t]).map((title) => ({ title, revisions: [{ slots: { main: { content: pages[title] } } }] })) } });
+    // in an order of its own: the namesake first
+    return Response.json({ query: { pages: titles.filter((t) => pages[t]).reverse().map((title) => ({ title, revisions: [{ slots: { main: { content: pages[title] } } }] })) } });
   };
-  let says = ['Ana and Zed fly.', 'Zed again.'];
+  let says = ['Zed kills Bo.', 'Ana and Zed again.'];
   const e = { ...env, DB: d1(), AI: { calls: [], async run(model, input) { this.calls.push([model, input]); return { choices: [{ message: { content: says.shift() } }] }; } } };
   const get = () => worker.fetch(new Request('https://w/recap/5/2/2?lang=Russian', { headers: tv }), e);
   assert.equal((await get()).status, 502, 'Zed is in no summary, twice');
+  assert.equal(e.AI.calls.length, 2, 'refused after the second, nothing translated');
   const [[model, first], [, again]] = e.AI.calls;
   assert.equal(model, '@cf/openai/gpt-oss-120b');
   assert.match(again.messages[0].content, /leave them out: Zed\./);
   assert.equal(first.messages[1].content, 'Show (2020), up to season 2, episode 2.\n\n'
     + 'Season 1, episode 1 "One": TMDB: Ana wakes up.\nSeason 1, episode 2 "One b": Ana finds the ship.\n'
     + 'Season 2, episode 1 "Two": Ana meets Bo on Mars.\nSeason 2, episode 2 "Three": Bo lies.', 'nothing of episode 3');
-  assert.deepEqual(wiki, [['Show season 1', 'Show (TV series) season 1', 'Show series 1', 'Show season 2', 'Show (TV series) season 2',
-    'Show series 2'], ['Show (TV series)', 'List of Show episodes', 'List of Show (TV series) episodes']]);
+  assert.deepEqual(wiki, [['Show (TV series) season 1', 'Show season 1', 'Show series 1', 'Show (TV series) season 2', 'Show season 2',
+    'Show series 2'], ['Show (TV series)', 'List of Show (TV series) episodes', 'List of Show episodes']]);
   assert.equal(e.DB.raw.prepare('SELECT COUNT(*) AS n FROM recaps').get().n, 0, 'a refused one is not kept');
-  says = ['Previously: Ana met Bo on Mars, and Bo lied.', 'Ранее: Ана встретила Бо на Марсе.'];
+  says = ['Previously: Ana met Bo on Mars, and Bo lied.']; // the translation fails
+  assert.equal((await get()).status, 502);
+  assert.deepEqual(e.DB.raw.prepare('SELECT lang, text FROM recaps').all().map((r) => ({ ...r })),
+    [{ lang: 'English', text: 'Previously: Ana met Bo on Mars, and Bo lied.' }], 'the English one kept');
+  let calls = e.AI.calls.length;
+  globalThis.fetch = async () => assert.fail('kept: nothing fetched');
+  says = ['Ранее: Ана встретила Бо на Марсе.'];
   const res = await get();
   assert.deepEqual(await res.json(), { text: 'Ранее: Ана встретила Бо на Марсе.' });
+  assert.equal(e.AI.calls.length, calls + 1, 'a translation only');
   assert.match(e.AI.calls.at(-1)[1].messages[0].content, /into Russian/);
   assert.equal(e.AI.calls.at(-1)[1].messages[1].content, 'Previously: Ana met Bo on Mars, and Bo lied.');
-  const calls = e.AI.calls.length;
-  globalThis.fetch = async () => assert.fail('kept: nothing fetched');
+  calls = e.AI.calls.length;
   assert.deepEqual(await (await get()).json(), { text: 'Ранее: Ана встретила Бо на Марсе.' });
   assert.equal(e.AI.calls.length, calls);
+  says = ['Tidligere: Ana møtte Bo på Mars.'];
+  const nb = await worker.fetch(new Request(`https://w/recap/5/2/2?lang=${encodeURIComponent('Norwegian Bokmål')}`, { headers: tv }), e);
+  assert.deepEqual(await nb.json(), { text: 'Tidligere: Ana møtte Bo på Mars.' }, 'Bokmål is letters too');
+  assert.equal(e.AI.calls.length, calls + 1);
   assert.equal((await worker.fetch(new Request('https://w/recap/5/2/2'), e)).status, 403, 'the stick only');
 });

@@ -1100,7 +1100,8 @@ async function notes(request, env, type, id, kind) {
 // is refused: 502, nothing kept, asked again next time. For the stick (X-Play-Token).
 // gpt-oss-120b (in the account's catalog 2026-12-28): free in Workers AI's daily allowance (~300 neurons a recap of 10k).
 const RECAPS = '@cf/openai/gpt-oss-120b';
-const RECAP_MS = 45000; // each model call (a reasoning model: 3-44 s seen), three at most inside the stick's 150 s
+const RECAP_MS = 45000; // each model call (a reasoning model: 3-44 s seen)
+const RECAP_ALL = 140000; // the whole route (reads and three model calls at most): the stick waits 150 s
 const RECAP_SOURCE_MAX = 30000; // characters of summaries, the oldest dropped first
 const WIKI = { headers: { 'User-Agent': 'lampa-native (https://github.com/fedossayenko/lampa-native)' } }; // Wikimedia refuses none
 const RECAP_PROMPT = [
@@ -1117,18 +1118,40 @@ async function recap(request, env, id, season, episode) {
   if (!isStick(request, env)) return corsError(request, 'Forbidden.', 403);
   if (!env.DB || !env.AI) return corsError(request, 'No database or model.', 503);
   const lang = new URL(request.url).searchParams.get('lang') || 'English';
-  if (!/^[A-Za-z][A-Za-z -]{1,29}$/.test(lang)) return corsError(request, 'Bad language.', 400);
+  if (!/^\p{L}[\p{L} -]{1,29}$/u.test(lang)) return corsError(request, 'Bad language.', 400); // "Norwegian Bokmål"
   const answer = (text) => new Response(JSON.stringify({ text }), {
     headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...corsHeaders(request) } });
-  const kept = await env.DB.prepare('SELECT text FROM recaps WHERE id = ? AND season = ? AND episode = ? AND lang = ?')
-    .bind(id, season, episode, lang).first();
-  if (kept) return answer(kept.text);
+  const keptIn = async (l) => (await env.DB.prepare('SELECT text FROM recaps WHERE id = ? AND season = ? AND episode = ? AND lang = ?')
+    .bind(id, season, episode, l).first())?.text;
+  const keep = (l, text) => env.DB.prepare('INSERT OR REPLACE INTO recaps (id, season, episode, lang, text, t) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(id, season, episode, l, text, Date.now()).run();
+  const kept = await keptIn(lang);
+  if (kept) return answer(kept);
+  const until = Date.now() + RECAP_ALL;
+  // the English one, kept as soon as it passes: another language, or a translation that failed, costs a translation only
+  let en = lang === 'English' ? null : await keptIn('English');
+  if (!en) {
+    en = await recapEnglish(env, id, season, episode, until);
+    if (typeof en !== 'string') return corsError(request, en.error, en.status);
+    await keep('English', en);
+  }
+  const text = lang === 'English' ? en : await recapRun(env, recapTranslate(lang), en, until);
+  if (!text) return corsError(request, 'No recap.', 502);
+  if (lang !== 'English') await keep(lang, text);
+  return answer(text);
+}
+
+// The English recap (recap's), checked against its source; {status, error} when there is none. until: Date.now()'s
+// time everything must end by.
+async function recapEnglish(env, id, season, episode, until) {
+  const left = (most) => Math.max(1, Math.min(most, until - Date.now()));
   const seasons = season > 1 ? [season - 1, season] : [season];
   const json = (r) => (r.ok ? r.json() : null);
   const [show, ...tmdbSeasons] = await Promise.all([tmdb(env, `tv/${id}`, '&append_to_response=external_ids'),
     ...seasons.map((k) => tmdb(env, `tv/${id}/season/${k}`))].map((p) => p.then(json).catch(() => null)));
-  if (!show) return corsError(request, 'TMDB unavailable.', 502);
-  const wiki = await wikiSeasons(show.external_ids?.wikidata_id, seasons).catch((e) => (console.log('wiki', String(e)), new Map()));
+  if (!show) return { status: 502, error: 'TMDB unavailable.' };
+  const wiki = await wikiSeasons(show.external_ids?.wikidata_id, seasons, left)
+    .catch((e) => (console.log('wiki', String(e)), new Map()));
   const lines = [];
   seasons.forEach((k, i) => {
     const told = new Map((tmdbSeasons[i]?.episodes || []).map((e) => [e.episode_number, e]));
@@ -1141,70 +1164,93 @@ async function recap(request, env, id, season, episode) {
     }
   });
   while (lines.length > 1 && lines.join('\n').length > RECAP_SOURCE_MAX) lines.shift();
-  if (!lines.length) return corsError(request, 'Nothing to tell it from.', 404);
+  if (!lines.length) return { status: 404, error: 'Nothing to tell it from.' };
   const source = `${show.name} (${(show.first_air_date || '').slice(0, 4)}), up to season ${season}, episode ${episode}.\n\n`
     + lines.join('\n');
   // one more go when it used words the summaries don't have (seen: "Miss Huang" for their "Ms. Huang"), told which
-  let en = await recapRun(env, RECAP_PROMPT, source);
+  let en = await recapRun(env, RECAP_PROMPT, source, until);
   let made = en ? unsourced(en, source) : [];
   if (made.length) {
     console.log('recap again', id, season, episode, made.join(' '));
-    en = await recapRun(env, `${RECAP_PROMPT}\nThese words are not in the summaries, leave them out: ${made.join(', ')}.`, source);
+    en = await recapRun(env, `${RECAP_PROMPT}\nThese words are not in the summaries, leave them out: ${made.join(', ')}.`, source, until);
     made = en ? unsourced(en, source) : [];
   }
   if (!en || made.length) {
     console.log('recap refused', id, season, episode, made.join(' ') || 'no answer');
-    return corsError(request, 'No recap.', 502);
+    return { status: 502, error: 'No recap.' };
   }
-  const text = lang === 'English' ? en : await recapRun(env, recapTranslate(lang), en);
-  if (!text) return corsError(request, 'No recap.', 502);
-  await env.DB.prepare('INSERT OR REPLACE INTO recaps (id, season, episode, lang, text, t) VALUES (?, ?, ?, ?, ?, ?)')
-    .bind(id, season, episode, lang, text, Date.now()).run();
-  return answer(text);
+  return en;
 }
 
 // RECAPS' answer as text, '' on a failure or past RECAP_MS. Low reasoning (reasoning_effort: Workers AI's chat format
 // takes that one; {reasoning: {effort}} was ignored): measured 2026-12-28, a translation 9 s → 5 s, as good.
-async function recapRun(env, system, user) {
+async function recapRun(env, system, user, until) {
+  const ms = Math.min(RECAP_MS, until - Date.now());
+  if (ms <= 0) return '';
   const { said } = await readsRun(env, [{ role: 'system', content: system }, { role: 'user', content: user }], 4000,
-    RECAP_MS, { model: RECAPS, reasoning_effort: 'low' });
+    ms, { model: RECAPS, reasoning_effort: 'low' });
   return typeof said === 'string' ? said.trim() : '';
 }
 
-// The words of text written with a capital inside a sentence that the source doesn't have in any case: a name the
-// model made up, or brought from what it knows of the series (maybe from after the last episode watched).
+// The words of text written with a capital that the source doesn't have in any case: a name the model made up, or
+// brought from what it knows of the series (maybe from after the last episode watched). A sentence's first word too
+// ("Zed kills Bo."), unless it is a common opener (RECAP_OPENERS).
+const RECAP_OPENERS = new Set(('a after again all also although an and as at back because before both but by despite '
+  + 'during each earlier elsewhere even eventually every everyone finally following for from having he her here his '
+  + 'however i if in it its last later meanwhile now once one only our over previously she since so soon some still '
+  + 'that the their then there these they this those though throughout to together ultimately unable under until upon '
+  + 'we what when where while who with without yet you').split(' '));
 function unsourced(text, source) {
   const known = new Set(source.toLowerCase().match(/[\p{L}\p{N}]+/gu));
-  return text.split(/[.!?…]+\s+|\n+/).flatMap((s) => (s.match(/[\p{L}\p{N}]+/gu) || []).slice(1))
+  return text.split(/[.!?…:]+\s+|\n+/).flatMap((s) => (s.match(/[\p{L}\p{N}]+/gu) || [])
+    .filter((w, i) => i > 0 || !RECAP_OPENERS.has(w.toLowerCase())))
     .filter((w) => w.length > 1 && /^\p{Lu}/u.test(w) && !known.has(w.toLowerCase()));
 }
 
 // The seasons' episodes from the English Wikipedia: Map(season -> Map(episode -> {title, summary})), a season it has
 // none for left out. Three subrequests at most (Wikidata, the seasons' pages, the series' page and its list); a page's
 // wikitext is 50-200 KB, parsed here in ~1 ms (measured on The Office's, Foundation's, Slow Horses'), whole pages only
-// asked when the seasons' own have nothing.
-async function wikiSeasons(qid, seasons) {
+// asked when the seasons' own have nothing. left(ms): what is left of the route's time, at most ms.
+// Namesakes: the pages are taken in the order of the titles asked (the article's own first), and one reached only
+// through a title without the article's "(American TV series)" ("The Office series 2", the British one) only when it
+// is a season's page whose lead links to the article.
+async function wikiSeasons(qid, seasons, left = (ms) => ms) {
   const got = new Map();
   if (!/^Q\d+$/.test(qid || '')) return got;
   const wd = await fetch(`https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=sitelinks`
-    + `&sitefilter=enwiki&ids=${qid}`, { ...WIKI, ...within() });
+    + `&sitefilter=enwiki&ids=${qid}`, { ...WIKI, ...within(left(8000)) });
   const title = wd.ok ? (await wd.json()).entities?.[qid]?.sitelinks?.enwiki?.title : null;
   if (!title) return got;
   const base = title.replace(/ \([^)]*\)$/, ''); // "Foundation (TV series)": "Foundation season 2"
   // the seasons' own pages (one may lead to the series' page, at its section), then the series' page and its list
-  for (const titles of [seasons.flatMap((k) => [`${base} season ${k}`, `${title} season ${k}`, `${base} series ${k}`]),
-    [title, `List of ${base} episodes`, `List of ${title} episodes`]]) {
+  const linked = new RegExp(`\\[\\[\\s*${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '[ _]')}\\s*[|\\]]`);
+  for (const titles of [seasons.flatMap((k) => [`${title} season ${k}`, `${base} season ${k}`, `${base} series ${k}`]),
+    [title, `List of ${title} episodes`, `List of ${base} episodes`]]) {
     if (seasons.every((k) => got.has(k))) break;
+    const asked = [...new Set(titles)];
     const res = await fetch('https://en.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&redirects=1'
-      + `&prop=revisions&rvprop=content&rvslots=main&titles=${encodeURIComponent([...new Set(titles)].join('|'))}`,
-    { ...WIKI, ...within() });
+      + `&prop=revisions&rvprop=content&rvslots=main&titles=${encodeURIComponent(asked.join('|'))}`,
+    { ...WIKI, ...within(left(8000)) });
     if (!res.ok) break;
-    for (const page of (await res.json()).query?.pages || []) {
+    const query = (await res.json()).query || {};
+    // where each title asked leads (normalized, then redirected), and so each page's first title asked
+    const to = new Map([...(query.normalized || []), ...(query.redirects || [])].map((r) => [r.from, r.to]));
+    const lead = (t) => { for (let i = 0; i < 5 && to.has(t); i++) t = to.get(t); return t; };
+    const rank = new Map(), own = new Set();
+    asked.forEach((t, i) => {
+      const p = lead(t);
+      if (!rank.has(p)) rank.set(p, i);
+      if (t.includes(title)) own.add(p);
+    });
+    const pages = (query.pages || []).filter((p) => rank.has(p.title)).sort((a, b) => rank.get(a.title) - rank.get(b.title));
+    for (const page of pages) {
       const text = page.revisions?.[0]?.slots?.main?.content;
-      const own = Number(page.title.match(/ (?:season|series) (\d+)$/)?.[1]); // a season's page: that season, whole
+      const number = Number(page.title.match(/ (?:season|series) (\d+)$/)?.[1]); // a season's page: that season, whole
+      if (!text || !(base === title || own.has(page.title) || page.title.includes(title)
+        || (number && linked.test(text.split(/\n==/)[0])))) continue;
       for (const k of seasons) {
-        if (!text || got.has(k) || (own && own !== k)) continue;
-        const found = wikiEpisodes(text, k, Boolean(own));
+        if (got.has(k) || (number && number !== k)) continue;
+        const found = wikiEpisodes(text, k, Boolean(number));
         if (found.size) got.set(k, found);
       }
     }

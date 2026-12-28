@@ -410,6 +410,9 @@ shaping; custom-drawn rows would only save Java heap, which is 3–6 MB (log row
      with (no 2-week rule: there is no date for it on the stick). The sheet: Claude's "Previously" (Opus via
      voice-claude.py's POST /recap on the home server, ~20 s once, then kept in ~/.lampa-intros/recaps.json, not D1),
      then "Last time": the three episodes' TMDB overviews. Away from home or with Claude down: the overviews only.
+     2026-12-28: "Previously" is the worker's GET /recap now, no home server: Workers AI's gpt-oss-120b (free) from
+     English Wikipedia's episode summaries (TMDB overviews where none), names checked against them, the English one
+     and each translation kept in D1 (recaps.sql); voice-claude.py's /recap is gone.
    - **8d. Tell me when it's out** (Subs, first half) — medium. A film with no RU/UA release: the button keeps it in
      D1, the hourly cron asks Torrentio for RU/UA releases, and when one is cached it shows in Coming up as Out (the
      tab's green count).
@@ -564,7 +567,7 @@ shaping; custom-drawn rows would only save Java heap, which is 3–6 MB (log row
     worker's address and play token through `adb shell am start`, taken together only while neither is set; the app
     logs `setup: connected to …` or `setup: kept …`, which connect.sh prints). Every request to the worker carries the
     token; `/streams` now needs it too, and the plugin's `?url=` pass-through is off unless `PASS_THROUGH=1`. The home server
-    (Claude for voice search and Story so far) is the build's `HOME_SERVER` (`app/local.env`), plain http to it only,
+    (Claude for voice search and a film's notes) is the build's `HOME_SERVER` (`app/local.env`), plain http to it only,
     and signs each request (X-Home-Time in ms, X-Home-Sig = HMAC(play token, "home\n" + time + "\n" + body), once within 60 s) instead of sending the token. Progress acts only on the address playing. Icon, banner,
     Settings → Worker and About (TMDB's logo and notice). Audio languages default to all.
 

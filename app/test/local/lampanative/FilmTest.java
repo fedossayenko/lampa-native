@@ -162,7 +162,7 @@ class FilmTest {
     }
 
     // The worker's recap: up to the last episode watched, in the language's English name.
-    void testRecapUrl() {
+    void testRecapUrl() throws Exception {
         assert Film.recapUrl(new Home.Card(1396, "tv", "Breaking Bad", "2008", "/p", 89, ""), 2, 8, "Old Norse")
             .endsWith("/recap/1396/2/8?lang=Old+Norse");
     }

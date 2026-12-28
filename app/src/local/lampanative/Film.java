@@ -1,6 +1,5 @@
 package local.lampanative;
 
-import java.nio.charset.StandardCharsets;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.time.LocalDate;
@@ -127,9 +126,11 @@ record Film(String name, String original, String line, String overview, List<Sco
     }
 
     // The worker's recap up to an episode (the last one watched), in language ("Russian": Settings.language).
-    static String recapUrl(Home.Card c, int season, int episode, String language) {
+    // encode(String, String): the Charset one is API 33, the stick 30.
+    static String recapUrl(Home.Card c, int season, int episode, String language)
+        throws java.io.UnsupportedEncodingException {
         return Home.worker + "/recap/" + c.id() + "/" + season + "/" + episode + "?lang="
-            + java.net.URLEncoder.encode(language, StandardCharsets.UTF_8);
+            + java.net.URLEncoder.encode(language, "UTF-8");
     }
 
     static List<Episode> season(String json) throws JSONException {
