@@ -256,6 +256,12 @@ final class Sources {
         return total + " found · " + (total > LISTED ? "the biggest " + LISTED : "biggest first") + ", Disc, Cinema, 3D last";
     }
 
+    // A page's ▶ Play pick, unless /play has refused it since as a disc's stream (refused: Playback.discs): then none,
+    // and ▶ Play lists the sources (read past the cache: it is a Disc there).
+    static Source unlessRefused(Source best, java.util.Set<String> refused) {
+        return best != null && refused.contains(best.hash()) ? null : best;
+    }
+
     // Continue's autoplay: the release remembered, unless it can't play (a master tried once isn't tried again).
     static boolean autoplays(Source s, boolean autoplay, String prefer) {
         return autoplay && plays(s) && s.hash().equals(prefer);

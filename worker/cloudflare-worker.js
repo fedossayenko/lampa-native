@@ -1333,10 +1333,18 @@ const isCinema = (text, bytes, filename = '') => !/\.(mkv|mp4|avi|webm)$/i.test(
     && !/\b\d{3,4}p\b/i.test(text)) // a master says 2K/4K, an encode 1080p/2160p
     || (/\.(mov|mxf)$/i.test(filename) && /\bdci\b/i.test(text)));
 // 3D releases: both eyes in one frame (over-under, side by side), which a 2D screen shows squashed and doubled (The House
-// of Magic, 2026-12-13: two of them dropped in seconds). Only a stereo layout named counts: "3D" alone is also a title's
-// ("Step Up 3D", "Кот Гром … в 3Д" has a 2D release too); the short tags only in capitals ("ou" is French for "or").
-const STEREO = /\bhalf[ ._-]?(ou|sbs)\b|\bfull[ ._-]?(ou|sbs)\b|over[ ._-]?under|side[ ._-]?by[ ._-]?side|стереопар|\b3d[ ._-]video\b|\bbd3d\b|anaglyph|анаглиф/i;
-const is3D = (text) => STEREO.test(text) || /\b(H?SBS|H?OU)\b/.test(text);
+// of Magic, 2026-12-13: two of them dropped in seconds). A stereo layout named: alone when nothing else is called so
+// (HSBS, HOU, Half-SBS, halfOU, BD3D, стереопара, 3D-Video, anaglyph); the ambiguous ones only with a 3D/3Д within
+// STEREO_NEAR characters, as "Side by Side" (a 2012 documentary), "Over Under", SBS (Korea's and Australia's channels) and
+// OU (French "or", "TOUT OU RIEN") are names too. "3D" alone is also a title's ("Step Up 3D", "Кот Гром … в 3Д" has a 2D
+// release too). Short tags only in capitals.
+const STEREO = /\bhalf[ ._-]?(ou|sbs)\b|\bfull[ ._-]?(ou|sbs)\b|стереопар|\b3d[ ._-]video\b|\bbd3d\b|anaglyph|анаглиф/i;
+const STEREO_TAG = /\bH(SBS|OU)\b/;
+const STEREO_MAYBE = [/side[ ._-]?by[ ._-]?side|over[ ._-]?under/gi, /\b(SBS|OU)\b/g];
+const STEREO_NEAR = 40;
+const THREE_D = /(?<![a-z0-9])3[dд](?![a-zа-я0-9])/i;
+const is3D = (text) => STEREO.test(text) || STEREO_TAG.test(text) || STEREO_MAYBE.some((re) => [...text.matchAll(re)]
+  .some((m) => THREE_D.test(text.slice(Math.max(0, m.index - STEREO_NEAR), m.index + m[0].length + STEREO_NEAR))));
 const unplayable = (text, bytes, filename) => isCinema(text, bytes, filename) || isDisc(text, bytes, filename) || is3D(text);
 
 // Torrentio marks audio languages with country flags (🇬🇧 for English); no flags = an English release.
@@ -2015,7 +2023,7 @@ async function rememberAudio(env, hash, link, once = false) {
   }
 }
 
-// The rows Play found to be a disc's stream (playDisc): their hashes (none without the table).
+// The rows Play found to be a disc's stream (play): their hashes (none without the table).
 async function discsKnown(env, hashes) {
   if (!env.DB || !hashes.length) return new Set();
   try {
@@ -2654,7 +2662,9 @@ async function timeline(request, env) {
   // The stick's reports move its plays on (the play log): Lampa's points are only resume points
   if (stick) {
     for (const t of list.slice(0, PLAY_LOG_POINTS)) {
-      await logReport(env, logOnly(t) ? { hash: String(t.hash) } : point(t), playEnd(t), now).catch(() => {});
+      const r = point(t);
+      if (logOnly(t)) Object.assign(r, { time: null, duration: null, percent: null, updated: null });
+      await logReport(env, r, playEnd(t), now).catch(() => {});
     }
   }
   return new Response(null, { status: 204, headers: corsHeaders(request) });
@@ -2675,20 +2685,19 @@ const PLAY_END = 'end_by = COALESCE(?, end_by), audio = COALESCE(?, audio), lang
 // A report of DDD's (a point of the stick's) on the play it belongs to: the newest row of that key started within
 // PLAY_LOG_WINDOW. None and a card: a playlist's next episode (DDD went on by itself), a row of its own with the
 // release of the card's newest play (Play only started the first), and that play's end_by "next" (it had no answer:
-// DDD went on, not "none came"). end: playEnd's, with its answer when it closed. r without a time: no point (log only).
+// DDD went on, not "none came"). end: playEnd's, with its answer when it closed. r's time, duration, percent, updated
+// null: no point (a log-only answer: a start that failed), the row's stay. Only a row that is still its card's newest
+// play: a later episode played yesterday too gets a row of its own, not yesterday's.
 const PLAY_LOG_WINDOW = 12 * 3600e3;
 const PLAY_LOG_POINTS = 5; // the stick sends one a report
 async function logReport(env, r, end, now) {
   const since = now - PLAY_LOG_WINDOW;
-  const newest = 'id = (SELECT id FROM play_log WHERE tl = ? AND t > ? ORDER BY t DESC LIMIT 1)';
-  if (r.time === undefined) {
-    await env.DB.prepare(`UPDATE play_log SET ${PLAY_END} WHERE ${newest}`).bind(...end, r.hash, since).run();
-    return;
-  }
-  const update = () => env.DB.prepare(`UPDATE play_log SET time = ?, duration = ?, percent = ?, updated = ?,
+  const update = () => env.DB.prepare(`UPDATE play_log SET time = COALESCE(?, time), duration = COALESCE(?, duration),
+      percent = COALESCE(?, percent), updated = COALESCE(?, updated),
       card = COALESCE(card, ?), season = COALESCE(season, ?), episode = COALESCE(episode, ?), ${PLAY_END}
-    WHERE ${newest}`)
-    .bind(r.time, r.duration, r.percent, r.updated, r.card, r.season, r.episode, ...end, r.hash, since).run();
+    WHERE id = (SELECT id FROM play_log WHERE tl = ? AND t > ? ORDER BY t DESC LIMIT 1)
+      AND (card IS NULL OR id = (SELECT p.id FROM play_log p WHERE p.card = play_log.card AND p.t > ? ORDER BY p.t DESC LIMIT 1))`)
+    .bind(r.time, r.duration, r.percent, r.updated, r.card, r.season, r.episode, ...end, r.hash, since, since).run();
   if ((await update()).meta?.changes !== 0 || !r.card) return; // a report a play: one statement
   if (r.season) {
     await env.DB.prepare(`UPDATE play_log SET end_by = 'next'

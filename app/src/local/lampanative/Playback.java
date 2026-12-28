@@ -23,8 +23,10 @@ import android.widget.Toast;
 import java.io.FileNotFoundException;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
@@ -77,6 +79,7 @@ final class Playback extends Main.Part {
         if (stillsAsked != null) Main.thread("stills", stillsAsked);
         m.async(() -> {
             String message;
+            boolean disc = false; // 422: a disc's stream (the worker's /play)
             try {
                 Answer a = m.ask(path, null);
                 Timeline.Link l = Timeline.link(a.code(), a.body());
@@ -135,14 +138,17 @@ final class Playback extends Main.Part {
                 message = l.message();
                 // its list: past the HTTP cache a while (422: a disc's stream, which the next list shows as a Disc)
                 if (a.code() == 202 || a.code() == 422) m.sourcesScreen.downloading(f.imdb());
+                disc = a.code() == 422;
                 Log.w(Main.TAG, "play " + hash + ": HTTP " + a.code() + " " + message); // the code: here, not on screen
             } catch (Exception e) {
                 Log.w(Main.TAG, "play " + hash, e);
                 message = e instanceof FileNotFoundException ? e.getMessage() : Timeline.AGAIN;
             }
             String told = message;
+            boolean refused = disc;
             m.ui.post(() -> {
                 answered();
+                if (refused) discs.add(hash); // the film page's ▶ Play picks it no more (Sources.unlessRefused)
                 Toast.makeText(m, told, Toast.LENGTH_LONG).show();
             });
         });
@@ -179,8 +185,12 @@ final class Playback extends Main.Part {
         return true;
     }
 
-    // When DDD was last started (uptime ms): a second OK right after it is dropped (Timeline.secondPress)
+    // When DDD was last started (uptime ms): a second OK right after it is dropped (Timeline.secondPress); 0 once it
+    // answered or couldn't start
     private long startedAt;
+
+    // Releases /play refused this run as a disc's stream (422): a page's ▶ Play read its pick before
+    final Set<String> discs = new HashSet<>();
 
     // titles: the playlist's (an episode and the ones after it in its torrent): DDD goes on to the next by itself.
     // skips: the worker's skip times by "season:episode" ("0:0": a film). film: Ask about this moment's (Ask.film).
@@ -235,6 +245,7 @@ final class Playback extends Main.Part {
                 m.startActivityForResult(i.setComponent(null), PLAY);
             }
         } catch (ActivityNotFoundException e) {
+            startedAt = 0;
             m.playing = null;
             m.getSharedPreferences("playing", Context.MODE_PRIVATE).edit().clear().apply(); // nothing is playing
             Toast.makeText(m, "DDD player isn't installed.", Toast.LENGTH_LONG).show();
@@ -261,7 +272,10 @@ final class Playback extends Main.Part {
         if (request == PLAY && m.kids) m.kidsScreen.ended(data);
         SharedPreferences playing = m.getSharedPreferences("playing", Context.MODE_PRIVATE);
         String lang = playing.getString("lang", null); // the audio_lang it was started with
-        if (request == PLAY) playing.edit().clear().apply();
+        if (request == PLAY) {
+            playing.edit().clear().apply();
+            startedAt = 0; // DDD is gone: the next OK plays, however soon (an error or a quick Back)
+        }
         if (request != PLAY || started == null) return;
         if (result == Activity.RESULT_OK && data != null) answered(started, data, lang);
         if (m.kids) m.kidsScreen.afterPlay(started.card());

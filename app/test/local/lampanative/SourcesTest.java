@@ -129,6 +129,9 @@ class SourcesTest {
             9, "x", List.of("RU"), 1, null, null);
         assert Sources.best(List.of(stereo, cached)) == cached : "The House of Magic's 3D releases were tried first";
         assert Kids.pick(List.of(stereo, cached), "s") == cached && !Sources.autoplays(stereo, true, "s");
+        // /play refused it as a disc's stream (422) after the page picked it: ▶ Play lists the sources instead
+        assert Sources.unlessRefused(cached, java.util.Set.of("c")) == null && Sources.unlessRefused(cached, java.util.Set.of()) == cached;
+        assert Sources.unlessRefused(null, java.util.Set.of("c")) == null;
         assert !Sources.readsAudio(cinema, false, "", 3); // no MKV or MP4 in it to read
         assert !Sources.autoplays(cinema, true, "c") && !Sources.autoplays(disc, true, "a") && Sources.autoplays(cached, true, cached.hash())
             && !Sources.autoplays(cached, false, cached.hash());

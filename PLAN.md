@@ -625,14 +625,18 @@ shaping; custom-drawn rows would only save Java heap, which is 3–6 MB (log row
       (`{hash, log: true, end…}`: no resume point, a 0 would win as the newest), and with each answer the audio track DDD
       played, the `audio_lang` asked (kept in the "playing" file), the subtitles, the speed. Worker: play_log's `audio`,
       `lang`, `sub`, `speed`, `error` (setup.sh's ALTERs), in `GET /plays`; a playlist's next episode ends the play before
-      it with `end_by` "next", so null means no answer came.
+      it with `end_by` "next", so null means no answer came. Review 1: one UPDATE for points and log-only answers
+      (COALESCE over the point's columns), so a later episode that fails to start gets its row too, and a report moves a
+      row only while it is its card's newest play (yesterday's E2 isn't today's).
     - **Files the stick won't play.** A file name ending .m2ts/.mts (Blu-ray's BDAV, which Media3 doesn't read: DDD's own
       comment), .vob or .iso is a Disc; not .ts (plain MPEG-TS plays). The Duchess's "BDRemux 1080p" has no file name in
       Torrentio's answer (checked 12-28), so the name can't tell: `/play` sees TorBox's `00001.m2ts`, answers 422 "a disc's
       stream: pick another" at once (four tries before) and keeps the hash (`discs`, audio.sql): its rows are a Disc from
-      then on. A release naming a stereo layout (OU, HOU, SBS, HSBS, halfOU, Over-Under, стереопара, 3D-Video) gets a
-      "3D" badge, last and never picked (`Sources.plays`, the worker's `unplayable` for Kids); "3D" alone doesn't count
-      ("Step Up 3D", "Кот Гром … в 3Д"'s 2D release). The House of Magic's two 3D releases (OverUnder, halfOU) are 3D.
+      then on, and the page's ▶ Play drops that pick (`Playback.discs`, `Sources.unlessRefused`). A release naming a
+      stereo layout gets a "3D" badge, last and never picked (`Sources.plays`, the worker's `unplayable` for Kids):
+      HSBS, HOU, Half-SBS, halfOU, BD3D, стереопара, 3D-Video alone; the ambiguous SBS, OU, side by side, over under only
+      with a 3D/3Д within 40 characters (Review 1: "Side by Side" 2012, Korea's SBS, "TOUT OU RIEN"). "3D" alone doesn't
+      count ("Step Up 3D", "Кот Гром … в 3Д"'s 2D release). The House of Magic's two 3D releases (OverUnder, halfOU) are 3D.
     - **Resume near the end.** Shang-Chi 12-27: Back at 7310 of 7941 s (92 %), then Play started it over (≥ 90 % is Watched,
       as Lampa) and it was scrubbed to the end. A film played to 90 % or more within two days, with a minute or more left
       after its point (`Timeline.nearEnd`; the point's `updated` is now kept), shows Continue as "Resume at 2:01:50" (its

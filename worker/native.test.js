@@ -629,7 +629,7 @@ test('masters and discs: a rip or a WEB-DL from a DCP plays; "Trip" is a title; 
 
 // A disc's stream file (.m2ts, .mts, .vob, .iso: Media3 reads none) is a Disc whatever the name; a 3D release (a stereo
 // layout named) is last, badged "3D". Real names from The Duchess's and The House of Magic's lists (2026-12).
-test('disc files and 3D: an .m2ts or a .vob is a Disc, a .ts isn\'t; OU/halfOU/SBS are "3D", "3D" in a title alone isn\'t', async () => {
+test('disc files and 3D: an .m2ts or a .vob is a Disc, a .ts isn\'t; halfOU/HSBS are "3D", OU/SBS/side by side only beside a 3D, "3D" in a title alone isn\'t', async () => {
   const row = (title, filename, i) => ({ name: 'Torrentio\n1080p', title: `${title}\n👤 1 💾 ${30 - i} GB ⚙️ x`,
     infoHash: hash(200 + i), behaviorHints: { filename } });
   const cases = [
@@ -648,6 +648,12 @@ test('disc files and 3D: an .m2ts or a .vob is a Disc, a .ts isn\'t; OU/halfOU/S
       'The House of Magic.2013.1080p.BluRay.x264-LEONARDO_[scarabey.org].mkv', undefined],
     ['Step.Up.3D.2010.1080p.BluRay.x264-GRP', 'Step.Up.3D.2010.1080p.BluRay.x264-GRP.mkv', undefined], // the title's 3D
     ['Tout ou rien (2020) 1080p WEB-DL', 'Tout.ou.rien.2020.1080p.mkv', undefined], // French "or"
+    // the ambiguous layouts: only with a 3D beside them
+    ['TOUT OU RIEN (2020) 1080p WEB-DL', undefined, undefined],
+    ['Side by Side (2012) 1080p WEB-DL', 'Side.by.Side.2012.1080p.WEB-DL.mkv', undefined], // a documentary
+    ['Show.S01E01.1080p.SBS.WEB-DL', 'Show.S01E01.1080p.SBS.WEB-DL.mkv', undefined], // Korea's SBS
+    ['Movie.2012.3D.SBS.1080p.BluRay.x264', undefined, '3D'],
+    ['Фильм / Movie (2012) 3Д Over-Under 1080p', undefined, '3D'],
   ];
   for (const [i, [title, filename, badge]] of cases.entries()) {
     tmdbAnswers({ '/stream/movie/tt1.json': { streams: [row(title, filename, i)] } });
@@ -657,7 +663,7 @@ test('disc files and 3D: an .m2ts or a .vob is a Disc, a .ts isn\'t; OU/halfOU/S
   tmdbAnswers({ '/stream/movie/tt1.json': { streams: cases.map(([title, filename], i) => row(title, filename, i)) } });
   const all = [...(await (await streams('movie/tt1', env)).json()).streams,
     ...(await (await streams('movie/tt1?from=6', env)).json()).streams];
-  assert.deepEqual(all.map((r) => ['Disc', '3D'].includes(r[3][0])), [...Array(5).fill(false), ...Array(7).fill(true)],
+  assert.deepEqual(all.map((r) => ['Disc', '3D'].includes(r[3][0])), [...Array(8).fill(false), ...Array(9).fill(true)],
     'the ones that play first, whatever their size');
 });
 
@@ -3761,6 +3767,22 @@ test('plays: DDD going on to the next episode ends the one before with "next", n
   await postTimeline(e, [{ hash: '42', time: 30, duration: 3000, percent: 1, card: 'tv_5', season: 1, episode: 2 }]);
   assert.deepEqual(e.DB.raw.prepare('SELECT tl, end_by FROM play_log ORDER BY id').all().map((r) => [r.tl, r.end_by]),
     [['41', 'next'], ['42', null]]);
+});
+
+test('plays: a later episode that fails to start (no point, log-only) gets a row of its own, not yesterday\'s', async () => {
+  torbox({ ...ready, 'mylist?id': { success: true, data: { ...pack, name: 'Show.S01.1080p.WEB-DL' } } });
+  const e = tlEnv();
+  const rows = () => e.DB.raw.prepare('SELECT tl, time, end_by, error FROM play_log ORDER BY id').all().map((r) => ({ ...r }));
+  // yesterday: E2 played from Play (its row is within the 12 hours), then E1 today from Play, DDD goes on to E2
+  await worker.fetch(new Request(`https://w/play/${H}?file=1&tl=52&card=tv_5&title=Show&s=1&e=2`, { headers: stick }), e);
+  await postTimeline(e, [{ hash: '52', time: 600, duration: 3000, percent: 20, card: 'tv_5', season: 1, episode: 2, end: 'user' }]);
+  await worker.fetch(new Request(`https://w/play/${H}?file=0&tl=51&card=tv_5&title=Show&s=1&e=1`, { headers: stick }), e);
+  await postTimeline(e, [{ hash: '51', time: 2900, duration: 3000, percent: 96, card: 'tv_5', season: 1, episode: 1 }]);
+  await postTimeline(e, [{ hash: '52', log: true, card: 'tv_5', season: 1, episode: 2, end: 'error', error: 'ERROR_CODE_IO_UNSPECIFIED' }]);
+  assert.deepEqual(rows(), [
+    { tl: '52', time: 600, end_by: 'user', error: null }, // yesterday's stays
+    { tl: '51', time: 2900, end_by: 'next', error: null },
+    { tl: '52', time: null, end_by: 'error', error: 'ERROR_CODE_IO_UNSPECIFIED' }]);
 });
 
 // Your <year>: the timeline's points, the play log and CUB's history of the year, TMDB's genres and directors once.

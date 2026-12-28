@@ -205,8 +205,13 @@ final class FilmPage extends Main.Part {
             Sources.Source[] best = new Sources.Source[1]; // ▶ Play's release, once the first sources are read
             TextView watch = m.ux.button(picks || m.kids && !series ? "▶  Play" : "▶  Watch", v -> {
                 if (series) new Episodes(m, f, c, Timeline.resume(f.episodes(), (s, e) -> m.marks.get(Timeline.key(f, s, e)))).show();
-                else if (best[0] != null) m.playback.play(f, c, 0, 0, best[0].hash(), best[0].fileIdx(), best[0].title(), Ui.levelOf(column));
-                else m.sourcesScreen.showSources(f, c, 0, 0, null, false); // none cached, or not read yet
+                else if (Sources.unlessRefused(best[0], m.playback.discs) != null) {
+                    m.playback.play(f, c, 0, 0, best[0].hash(), best[0].fileIdx(), best[0].title(), Ui.levelOf(column));
+                } else {
+                    if (best[0] != null) plays.setText(""); // refused as a disc's stream: no "Plays …" line for it
+                    best[0] = null;
+                    m.sourcesScreen.showSources(f, c, 0, 0, null, false); // none cached, or not read yet
+                }
             });
             watch.setOnFocusChangeListener((v, focused) -> { // up from the rows: the whole top again
                 if (focused) ((ScrollView) column.getParent()).scrollTo(0, 0);
@@ -632,10 +637,9 @@ final class FilmPage extends Main.Part {
             Timeline.Last last = last(c);
             int[] to = Timeline.continueTo(series, f, m.marks::get, last, System.currentTimeMillis());
             if (to == null) return; // hidden meanwhile
-            Timeline.Point at = series ? null : m.marks.get(Timeline.key(f, 0, 0));
             if (Timeline.replays(last, to)) { // near its end: from that point (the worker's answer would start it over)
                 m.playback.play(f, c, to[0], to[1], last.hash(), last.fileIdx(), last.name(), Ui.levelOf(column),
-                    Timeline.nearEnd(at, System.currentTimeMillis()) ? at.time() * 1000L : -1);
+                    series ? -1 : endMs(f));
             } else {
                 reopen(f, c, to[0], to[1], last != null ? last.hash() : null, true);
             }
@@ -644,13 +648,13 @@ final class FilmPage extends Main.Part {
             int[] to = Timeline.continueTo(series, f, m.marks::get, last(c), System.currentTimeMillis());
             boolean was = b.getVisibility() == View.VISIBLE;
             b.setVisibility(to == null ? View.GONE : View.VISIBLE);
-            Timeline.Point at = series ? null : m.marks.get(Timeline.key(f, 0, 0));
-            boolean end = to != null && Timeline.nearEnd(at, System.currentTimeMillis()); // Resume at … · Start over
+            long endMs = series || to == null ? -1 : endMs(f);
+            boolean end = endMs >= 0; // Resume at … · Start over
             watch.setText(end ? "▶  Start over" : watchText);
             if (hides && (to == null || end)) watch.setVisibility(View.VISIBLE);
             if (to == null) return;
             String left = series ? null : Timeline.posterLeft(m.cub.left().get(Timeline.card(c)));
-            b.setText(series ? "▶  Continue S" + to[0] + " E" + to[1] : end ? "▶  Resume at " + Timeline.clock(at.time())
+            b.setText(series ? "▶  Continue S" + to[0] + " E" + to[1] : end ? "▶  Resume at " + Timeline.clock((int) (endMs / 1000))
                 : left == null ? "▶  Continue" : "▶  Continue · " + left);
             if (!was && watch.hasFocus()) b.requestFocus(); // shown now: the one to press
             if (hides && !end) watch.setVisibility(View.GONE);
@@ -659,6 +663,12 @@ final class FilmPage extends Main.Part {
         b.setTag(mark);
         mark.run();
         return b;
+    }
+
+    // A film played near its end lately (Timeline.nearEnd): its point in ms, where Resume at … starts; -1: none.
+    long endMs(Film f) {
+        Timeline.Point at = m.marks.get(Timeline.key(f, 0, 0));
+        return Timeline.nearEnd(at, System.currentTimeMillis()) ? at.time() * 1000L : -1;
     }
 
     // ⋯ beside Watch, a side sheet: a series' episode ratings (signed in or not), then, signed in, Claude's notes and Add
