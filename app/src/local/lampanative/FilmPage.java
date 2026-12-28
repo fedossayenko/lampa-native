@@ -23,6 +23,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -723,8 +724,16 @@ final class FilmPage extends Main.Part {
             View buttons = (View) b.getParent();
             int[] p = new int[2];
             buttons.getLocationInWindow(p); // the window is the screen (fullscreen), and the sheets' parent fills it
-            int in = m.dp(16); // the bar's padding: its pills line up with the buttons
-            gradeBar(c, f.original(), p[0] - in, p[1] + buttons.getHeight() + in, g -> paintGrade(b, g), null, asked);
+            int in = m.dp(16), x = p[0] - in, y = p[1] + buttons.getHeight() + in; // its pills line up with the buttons
+            // How was it? asked: after a grade or Later, the collection's next part (none: nothing more)
+            Runnable then = asked == null ? null : () -> {
+                Home.Card next = f.nextPart(c.year(), m.cub::watched, LocalDate.now().getYear());
+                if (next != null && b.isAttachedToWindow() && m.overlay == null) nextBar(next, f.collection(), x, y);
+            };
+            gradeBar(c, f.original(), x, y, g -> {
+                paintGrade(b, g);
+                if (then != null) then.run();
+            }, null, asked, then);
         };
         b.setOnClickListener(v -> under.accept(null));
         askGradeKey = Timeline.card(c);
@@ -760,15 +769,15 @@ final class FilmPage extends Main.Part {
             int i = line.indexOfChild(card);
             View next = line.getChildAt(i + 1 < line.getChildCount() ? i + 1 : i - 1);
             if (next != null) next.requestFocus();
-        }, rate ? () -> openFilm(c, card, null) : null, null);
+        }, rate ? () -> openFilm(c, card, null) : null, null, null);
     }
 
     // The grade bar: the grades as pills on an opaque bar at x, y, and what the focused
     // one does under them. saved: after a grade is saved (the page's ★ repainted). open: Home's "Open film" (null on
     // the film page, which offers No grade instead). asked: the film's name when it opened by itself after the film
-    //: "How was it?" over the pills and Later after them.
+    //: "How was it?" over the pills and Later after them. later: after Later (null: closes only).
     void gradeBar(Home.Card c, String original, int x, int y, Consumer<String> saved, Runnable open,
-                          String asked) {
+                          String asked, Runnable later) {
         String now = m.cub.grades().get(Timeline.card(c));
         LinearLayout pills = m.ux.trapped();
         TextView hint = m.ux.text("", 15, 0xffdddddd);
@@ -788,18 +797,37 @@ final class FilmPage extends Main.Part {
             }).setBackground(m.ux.glass(m.pill, 0, 0x26ffffff));
         }
         if (asked != null) {
-            gradePill(pills, "Later", "Grade it from ★ on its page any time", hint, v -> m.closeOverlay())
-                .setBackground(m.ux.glass(m.pill, 0, 0x26ffffff));
+            gradePill(pills, "Later", "Grade it from ★ on its page any time", hint, v -> {
+                m.closeOverlay();
+                if (later != null) later.run();
+            }).setBackground(m.ux.glass(m.pill, 0, 0x26ffffff));
         }
+        pillBar(asked != null ? "How was " + asked + "?" : null, pills, hint, x, y);
+    }
+
+    // Next in the collection: after How was it? on a film watched to the end, its next part (Film.nextPart) as one
+    // focused pill under the collection's name. OK opens its page, not Play (no release picked for it yet); Back closes.
+    void nextBar(Home.Card next, String collection, int x, int y) {
+        LinearLayout pills = m.ux.trapped();
+        TextView hint = m.ux.text("", 15, 0xffdddddd);
+        gradePill(pills, "Next: " + next.name() + "  ▶", "Its page: watch it, mark it", hint, v -> {
+            m.closeOverlay();
+            if (!backTo(l -> isFilm(l, next))) showFilm(next, null, "film:next");
+        });
+        pillBar(collection, pills, hint, x, y);
+    }
+
+    // A row of pills on an opaque bar at x, y: a title over them (null: none), the focused one's hint under them.
+    void pillBar(String title, LinearLayout pills, TextView hint, int x, int y) {
         LinearLayout bar = new LinearLayout(m);
         bar.setOrientation(LinearLayout.VERTICAL);
         int in = m.dp(16);
         bar.setPadding(in, in, in, in);
         bar.setBackground(m.ux.shape(24 * m.dp, 0xff2a2d30, 0x26ffffff));
-        if (asked != null) {
-            TextView title = m.ux.text("How was " + asked + "?", 22, Color.WHITE);
-            title.setPadding(m.dp(4), 0, 0, m.dp(12));
-            bar.addView(title);
+        if (title != null) {
+            TextView head = m.ux.text(title, 22, Color.WHITE);
+            head.setPadding(m.dp(4), 0, 0, m.dp(12));
+            bar.addView(head);
         }
         bar.addView(pills);
         hint.setPadding(m.dp(4), m.dp(12), 0, 0);

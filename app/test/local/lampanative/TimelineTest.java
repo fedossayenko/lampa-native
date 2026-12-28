@@ -60,6 +60,21 @@ class TimelineTest {
         assert Timeline.resume(s, (a, b) -> watched) == null : "all watched";
     }
 
+    // Spoiler-free episodes: after the next one to watch, one never played has no still and no overview; nothing
+    // played: after the first; all watched: none hidden.
+    void testHiddenEpisodes() {
+        List<Film.Season> s = List.of(new Film.Season(1, 3), new Film.Season(2, 2));
+        Timeline.Point watched = new Timeline.Point(2300, 2400, 95);
+        int[] fresh = Timeline.upNext(s, (a, b) -> null);
+        assert java.util.Arrays.equals(fresh, new int[] {1, 1});
+        assert !Timeline.hidden(fresh, 1, 1, null) && Timeline.hidden(fresh, 1, 2, null) && Timeline.hidden(fresh, 2, 1, null);
+        int[] next = Timeline.upNext(s, (a, b) -> a == 1 && b <= 2 ? watched : null);
+        assert java.util.Arrays.equals(next, new int[] {1, 3});
+        assert !Timeline.hidden(next, 1, 2, watched) && !Timeline.hidden(next, 1, 3, null) && Timeline.hidden(next, 2, 1, null);
+        assert !Timeline.hidden(next, 2, 2, watched) : "played out of order: shown";
+        assert Timeline.upNext(s, (a, b) -> watched) == null && !Timeline.hidden(null, 2, 2, null) : "all watched";
+    }
+
     // A point's state: watched from 90 % (Lampa stops resuming there), being watched past its first 10 s.
     void testState() {
         assert Timeline.state(null) == Timeline.State.NONE;

@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS play_log (
   speed REAL,              -- a speed picked (null: DDD's default)
   error TEXT,              -- end_by "error": DDD's PlaybackException code name ("ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED")
   -- added 2026-12-28 too: where the app played it from, and when after its start
-  via TEXT,                -- "home:<row title>", "search", "voice", "history", "film:more", "film:collection", "page:<row>",
+  via TEXT,                -- "home:<row title>", "search", "voice", "history", "film:more", "film:collection", "film:next", "page:<row>",
                            -- "discover", "coming", "news" (null: not known, an older app, a playlist's next episode)
   opened INTEGER           -- s from the app's start to this play: its first play since then only (null: a later one)
 );

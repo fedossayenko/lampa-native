@@ -132,6 +132,20 @@ class FilmTest {
         }
     }
 
+    // Next in the collection: the first part out after this one and not watched; none undated, not out yet, of the
+    // same year (no telling which comes first), or before it.
+    void testNextPart() {
+        java.util.function.Function<String, Home.Card> part = y -> new Home.Card(y.hashCode(), "movie", "P" + y, y, "/p", 0, "");
+        Film f = new Film("Dune", "", "", "", List.of(), List.of(), "", List.of(), "", List.of(), "Dune Collection",
+            List.of(part.apply("1984"), part.apply("2021"), part.apply("2024"), part.apply("2026"), part.apply("")));
+        assert f.nextPart("2021", x -> false, 2026).name().equals("P2024");
+        assert f.nextPart("2021", x -> x.equals(Timeline.card(part.apply("2024"))), 2026).name().equals("P2026")
+            : "the watched one skipped";
+        assert f.nextPart("2021", x -> x.equals(Timeline.card(part.apply("2024"))), 2025) == null : "not out yet";
+        assert f.nextPart("2026", x -> false, 2030) == null : "the undated one isn't out";
+        assert f.nextPart("", x -> false, 2026) == null;
+    }
+
     // Story so far: the three episodes before where Continue goes on, back into the season before.
     void testBefore() {
         List<Film.Season> seasons = List.of(new Film.Season(1, 7), new Film.Season(2, 13));

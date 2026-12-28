@@ -36,6 +36,7 @@ final class Episodes extends Main.Part {
     List<Film.Episode> about = List.of(); // the shown season's names, runtimes and stills (/season), once in
     final List<ImageView> stills = new ArrayList<>(); // its rows' (the picture window's of this level)
     Supplier<View> next; // its episodes' rows not built yet
+    int[] upTo; // spoiler-free: after this episode (Timeline.upNext), one never played has no still and no overview
 
     Episodes(Main m, Film f, Home.Card c, int[] to) {
         super(m);
@@ -65,7 +66,10 @@ final class Episodes extends Main.Part {
         head.setTypeface(m.medium);
         screen.addView(head);
         sub.setPadding(0, m.dp(2), 0, 0);
-        sub.setTag((Runnable) () -> sub.setText("Season " + shown.number() + " · " + line(shown))); // remark()
+        sub.setTag((Runnable) () -> { // remark(): before the episodes' rows (above them), so they read upTo again
+            upTo = Timeline.upNext(f.episodes(), (s, e) -> m.marks.get(Timeline.key(f, s, e)));
+            sub.setText("Season " + shown.number() + " · " + line(shown));
+        });
         screen.addView(sub);
         LinearLayout panes = new LinearLayout(m);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, 0, 1);
@@ -138,7 +142,7 @@ final class Episodes extends Main.Part {
     }
 
     // The design's episode row: its still, "8 · Better Call Saul", "47m · Watching · 19 min left", a line of its
-    // overview.
+    // overview; after the next one to watch (upTo), no still (none loaded) and "Not watched yet" instead.
     private LinearLayout episodeRow(Film.Season s, int episode) {
         LinearLayout r = m.ux.row("", "", "", v -> m.sourcesScreen.showSources(f, c, s.number(), episode, null, false));
         r.removeViewAt(1); // no end label: the still goes first instead
@@ -174,8 +178,9 @@ final class Episodes extends Main.Part {
                     d.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
             line.setText(d);
-            plot.setText(a == null ? "" : a.overview());
-            if (a != null && !a.still().isEmpty() && still.getTag() == null) still.setTag(Main.STILL + a.still());
+            boolean hide = Timeline.hidden(upTo, s.number(), episode, p);
+            plot.setText(hide ? "Not watched yet" : a == null ? "" : a.overview());
+            if (!hide && a != null && !a.still().isEmpty() && still.getTag() == null) still.setTag(Main.STILL + a.still());
             int in = Timeline.state(p) == Timeline.State.WATCHING ? p.percent() : 0; // the design's bar on the still
             if (in != still.percent) {
                 still.percent = in;

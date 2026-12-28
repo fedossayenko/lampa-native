@@ -157,6 +157,22 @@ final class Timeline {
         return null;
     }
 
+    // The episode a spoiler-free list goes up to, {season, episode}: resume()'s, the first when nothing was played; null:
+    // all watched (nothing hidden).
+    static int[] upNext(List<Film.Season> seasons, BiFunction<Integer, Integer, Point> mark) {
+        int[] at = resume(seasons, mark);
+        if (at != null) return at;
+        for (Film.Season s : seasons) {
+            for (int e = 1; e <= s.episodes(); e++) if (state(mark.apply(s.number(), e)) != State.NONE) return null;
+        }
+        return seasons.stream().filter(s -> s.episodes() > 0).findFirst().map(s -> new int[] {s.number(), 1}).orElse(null);
+    }
+
+    // Whether an episode's still and overview stay hidden (Episodes): one after next (upNext) that was never played.
+    static boolean hidden(int[] next, int season, int episode, Point p) {
+        return next != null && state(p) == State.NONE && (season > next[0] || season == next[0] && episode > next[1]);
+    }
+
     // The worker's answer into the marks, never over a key DDD answered about this session (played): DDD's POST may
     // land after the answer left (always so after a restore).
     static void merge(Map<String, Point> marks, Map<String, Point> answer, java.util.Set<String> played) {

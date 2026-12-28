@@ -5,6 +5,7 @@ import java.time.format.DateTimeFormatter;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Predicate;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -76,6 +77,18 @@ record Film(String name, String original, String line, String overview, List<Sco
     // What a source list or DDD calls what is played: "Foundation · S3 E5", a film's name alone (season 0).
     String heading(int season, int episode) {
         return season > 0 ? name + " · S" + season + " E" + episode : name;
+    }
+
+    // Next in the collection, after this film (out in year) was watched to the end: the first of its parts (oldest
+    // first) out in a later year, up to now, and not watched (watched: a card's key, Mine.watched); null: none. A later
+    // year only: two parts of one year can't be told apart (a card has no date), and an undated part isn't out.
+    Home.Card nextPart(String year, Predicate<String> watched, int now) {
+        if (!year.matches("\\d{4}")) return null;
+        for (Home.Card p : parts) {
+            if (p.year().matches("\\d{4}") && p.year().compareTo(year) > 0 && Integer.parseInt(p.year()) <= now
+                && !watched.test(Timeline.card(p))) return p;
+        }
+        return null;
     }
 
     // Whether there is something to watch: an IMDb id for the sources, and for a series an episode out (a series with
