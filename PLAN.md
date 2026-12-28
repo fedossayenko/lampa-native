@@ -672,6 +672,14 @@ shaping; custom-drawn rows would only save Java heap, which is 3–6 MB (log row
       list is parsed once a run, the dates are compared as strings made once a run, the pool's keys are a Set; shared
       `readsRun` (Workers AI) and `kidsKeys`. Rows: kept at 3 + 3 + 1 of 12 (84 cards at most, fewer after each card
       once): a card is a few views, posters load near the screen only; to measure with `tools/measure.sh`.
+    - **Review 2** (2026-12-28): Home's extra rows cut to 2 curated + 1 "Because you loved" + Watch again (48 cards at
+      most, was 84: Posters' near-screen walk and showMine's rebuild grow with Home's 160 cards; still to measure). Watch
+      again is by id with the start moved on 12 a day (Lampa's hash of day + id is linear, so it kept ids in order and
+      showed the same ones); sittings are told apart by reported plays only (a failed start no longer hides the 5 % stop
+      after it); "Because you loved" comes from the newest Loved with 4 usable films and one with fewer takes none; a
+      theme needs 4 picks from the pool (else free-form, whose discover adds), the holiday theme is free-form, and the
+      free-form reading after a theme's pool gets only what is left of 26 s (CUB's mirrors and both models included);
+      a refused curated title takes no franchise count; New in 4K parses its 20 only; Anthropic's call uses `within`.
 
 ## Needs from you
 
