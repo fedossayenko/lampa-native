@@ -23,7 +23,6 @@ import android.widget.TextView;
 import android.widget.Toast;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -727,7 +726,7 @@ final class FilmPage extends Main.Part {
             int in = m.dp(16), x = p[0] - in, y = p[1] + buttons.getHeight() + in; // its pills line up with the buttons
             // How was it? asked: after a grade or Later, the collection's next part (none: nothing more)
             Runnable then = asked == null ? null : () -> {
-                Home.Card next = f.nextPart(c.year(), m.cub::watched, LocalDate.now().getYear());
+                Home.Card next = f.nextPart(m.cub::watched);
                 if (next != null && b.isAttachedToWindow() && m.overlay == null) nextBar(next, f.collection(), x, y);
             };
             gradeBar(c, f.original(), x, y, g -> {

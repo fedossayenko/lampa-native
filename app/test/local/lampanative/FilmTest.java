@@ -122,28 +122,31 @@ class FilmTest {
     // Film page URLs: TMDB's two types map to the worker's /card routes; v = the answer's version, so a day-old
     // cached answer of an older one is never read.
     void testCardUrl() {
-        assert Film.url(new Home.Card(693134, "movie", "n", "2024", "/p", 81, "/b")).endsWith("/card/movie/693134?v=9");
-        assert Film.url(new Home.Card(126308, "tv", "n", "2024", "/p", 84, "")).endsWith("/card/tv/126308?v=9");
+        assert Film.url(new Home.Card(693134, "movie", "n", "2024", "/p", 81, "/b")).endsWith("/card/movie/693134?v=10");
+        assert Film.url(new Home.Card(126308, "tv", "n", "2024", "/p", 84, "")).endsWith("/card/tv/126308?v=10");
         Film.country = "BG";
         try {
-            assert Film.url(new Home.Card(1, "movie", "n", "2024", "/p", 8, "")).endsWith("/card/movie/1?v=9&country=BG");
+            assert Film.url(new Home.Card(1, "movie", "n", "2024", "/p", 8, "")).endsWith("/card/movie/1?v=10&country=BG");
         } finally {
             Film.country = "";
         }
     }
 
-    // Next in the collection: the first part out after this one and not watched; none undated, not out yet, of the
-    // same year (no telling which comes first), or before it.
-    void testNextPart() {
-        java.util.function.Function<String, Home.Card> part = y -> new Home.Card(y.hashCode(), "movie", "P" + y, y, "/p", 0, "");
-        Film f = new Film("Dune", "", "", "", List.of(), List.of(), "", List.of(), "", List.of(), "Dune Collection",
-            List.of(part.apply("1984"), part.apply("2021"), part.apply("2024"), part.apply("2026"), part.apply("")));
-        assert f.nextPart("2021", x -> false, 2026).name().equals("P2024");
-        assert f.nextPart("2021", x -> x.equals(Timeline.card(part.apply("2024"))), 2026).name().equals("P2026")
-            : "the watched one skipped";
-        assert f.nextPart("2021", x -> x.equals(Timeline.card(part.apply("2024"))), 2025) == null : "not out yet";
-        assert f.nextPart("2026", x -> false, 2030) == null : "the undated one isn't out";
-        assert f.nextPart("", x -> false, 2026) == null;
+    // Next in the collection: the first of the worker's next (out after this one, by today) not watched; a part due
+    // later this year isn't in next, so not offered; one of the same year is (Matrix Reloaded, then Revolutions).
+    void testNextPart() throws Exception {
+        Film f = Film.parse("""
+            {"name": "The Matrix Reloaded", "original": "", "line": "", "overview": "", "scores": [], "seasons": [],
+             "people": "", "collection": "The Matrix Collection", "next": [605, 624860],
+             "parts": [[603, "movie", "The Matrix", "1999", "", 0, ""], [605, "movie", "The Matrix Revolutions", "2003", "", 0, ""],
+               [624860, "movie", "The Matrix Resurrections", "2021", "", 0, ""], [1, "movie", "The Matrix 5", "2026", "", 0, ""]]}""");
+        assert f.nextPart(x -> false).id() == 605 : "the same year's next";
+        assert f.nextPart(x -> x.equals("movie_605")).id() == 624860 : "the watched one skipped";
+        assert f.nextPart(x -> !x.equals("movie_1")) == null : "the one due later this year isn't offered";
+        assert Film.parse("""
+            {"name": "", "original": "", "line": "", "overview": "", "scores": [], "seasons": [], "people": "",
+             "parts": [[605, "movie", "The Matrix Revolutions", "2003", "", 0, ""]]}""").nextPart(x -> false) == null
+            : "a /card from before next";
     }
 
     // Story so far: the three episodes before where Continue goes on, back into the season before.

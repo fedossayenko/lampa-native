@@ -158,10 +158,10 @@ class KidsTest {
     // The page's film: nothing that leads away from it.
     void testPage() {
         Film f = new Film("Up", "Up", "2009", "An old man.", List.of(new Film.Score("RT", "98%", 98)), List.of(), "tt1", List.of(), "Pete Docter",
-            List.of(new Film.Actor("Ed Asner", "Carl", "/a.jpg", 1)), "Up Collection", List.of(FILM), "abcdefgh", 96, List.of(FILM), "On Disney+", true, "PG");
+            List.of(new Film.Actor("Ed Asner", "Carl", "/a.jpg", 1)), "Up Collection", List.of(FILM), "abcdefgh", 96, List.of(FILM), "On Disney+", true, "PG", List.of(FILM.id()));
         Film p = Kids.page(f);
         assert p.imdb().equals("tt1") && p.runtime() == 96 && p.overview().equals("An old man.");
-        assert p.cast().isEmpty() && p.parts().isEmpty() && p.similar().isEmpty() && p.trailer().isEmpty() && p.where().isEmpty()
+        assert p.cast().isEmpty() && p.parts().isEmpty() && p.next().isEmpty() && p.similar().isEmpty() && p.trailer().isEmpty() && p.where().isEmpty()
             && p.people().isEmpty() && p.scores().isEmpty();
     }
 

@@ -113,6 +113,7 @@ test('film page: display-ready strings, the verdict first, then TMDB and the MDB
     cast: [], // the photos row: only people with a photo (these have none)
     collection: '',
     parts: [],
+    next: [],
     trailer: '',
     runtime: 166, // minutes: the app's "ends at 23:41"
     // More like this: TMDB's recommendations from the same call; no poster, under 50 votes, not out: left out
@@ -163,6 +164,20 @@ test('film page: the cast row (12 with photos) and the other films of its collec
   assert.equal(film.collection, 'Dune Collection');
   // not this film (7): its page doesn't offer itself
   assert.deepEqual(film.parts, [[6, 'movie', 'Dune', '2021', '/1.jpg', 78, '/b1.jpg']]);
+  assert.deepEqual(film.next, [], 'Dune is before it, Part Three has no date');
+});
+
+test('film page: next, the parts out after it and by today by full date (one year holds two), not one due later', async () => {
+  const soon = new Date(Date.now() + 86400e3).toISOString().slice(0, 10); // later this year (or early the next)
+  const p = (id, title, release_date) => ({ id, title, release_date, poster_path: `/${id}.jpg` });
+  tmdbAnswers({
+    'movie/604': { title: 'The Matrix Reloaded', release_date: '2003-05-15', belongs_to_collection: { id: 2344 } },
+    'collection/2344': { name: 'The Matrix Collection', parts: [p(624860, 'The Matrix Resurrections', '2021-12-16'),
+      p(605, 'The Matrix Revolutions', '2003-11-05'), p(603, 'The Matrix', '1999-03-31'), p(1, 'The Matrix 5', soon)] },
+  });
+  const film = await (await card('movie/604')).json();
+  assert.deepEqual(film.next, [605, 624860], 'Revolutions first (the same year), the one due tomorrow not yet');
+  assert.deepEqual(film.parts.map((c) => c[0]), [603, 605, 624860, 1], 'parts still lists them all');
 });
 
 test('film page: its trailer, the newest official YouTube Trailer, else any Trailer, else a Teaser; none: ""', async () => {
@@ -226,7 +241,7 @@ test('film page without MDBList still opens; fields TMDB leaves out are empty st
   assert.equal(res.status, 200);
   assert.deepEqual(await res.json(),
     { name: 'Film', original: '', line: '', overview: '', scores: [], seasons: [], imdb: '', episodes: [], people: '',
-      cast: [], collection: '', parts: [], trailer: '', runtime: 0, where: '', family: false, cert: '', similar: [] });
+      cast: [], collection: '', parts: [], next: [], trailer: '', runtime: 0, where: '', family: false, cert: '', similar: [] });
 });
 
 test('film page answers TMDB\'s 404 as 404 and other TMDB failures as 502', async () => {

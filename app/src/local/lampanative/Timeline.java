@@ -162,10 +162,15 @@ final class Timeline {
     static int[] upNext(List<Film.Season> seasons, BiFunction<Integer, Integer, Point> mark) {
         int[] at = resume(seasons, mark);
         if (at != null) return at;
+        // resume()'s null: nothing played, or the last episode watched (then the furthest one played is that one)
+        Film.Season first = null, last = null;
         for (Film.Season s : seasons) {
-            for (int e = 1; e <= s.episodes(); e++) if (state(mark.apply(s.number(), e)) != State.NONE) return null;
+            if (s.episodes() == 0) continue;
+            if (first == null) first = s;
+            last = s;
         }
-        return seasons.stream().filter(s -> s.episodes() > 0).findFirst().map(s -> new int[] {s.number(), 1}).orElse(null);
+        return last == null || state(mark.apply(last.number(), last.episodes())) != State.NONE ? null
+            : new int[] {first.number(), 1};
     }
 
     // Whether an episode's still and overview stay hidden (Episodes): one after next (upNext) that was never played.

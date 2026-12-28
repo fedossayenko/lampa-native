@@ -67,8 +67,9 @@ final class Episodes extends Main.Part {
         screen.addView(head);
         sub.setPadding(0, m.dp(2), 0, 0);
         sub.setTag((Runnable) () -> { // remark(): before the episodes' rows (above them), so they read upTo again
-            upTo = Timeline.upNext(f.episodes(), (s, e) -> m.marks.get(Timeline.key(f, s, e)));
-            sub.setText("Season " + shown.number() + " · " + line(shown));
+            upTo = upNext();
+            subLine();
+            m.ui.post(m.pix::updateWindow); // a still the marks showed: its picture (the rows' setText lays nothing out)
         });
         screen.addView(sub);
         LinearLayout panes = new LinearLayout(m);
@@ -104,11 +105,21 @@ final class Episodes extends Main.Part {
             }
         }
         m.pushLevel(screen, "", stills, false);
+        upTo = upNext();
         episodesOf(first, firstRow);
         Supplier<View> built = next;
         // the episode to go on with, when its season is the one shown (a season that isn't there: the first row)
         int start = to != null && to[0] == shown.number() ? to[1] - 1 : 0;
         screen.post(() -> focus(start, built));
+    }
+
+    // upTo: the marks only, so once here and again on remark(), not on each season focused (~2 keys an episode).
+    private int[] upNext() {
+        return Timeline.upNext(f.episodes(), (s, e) -> m.marks.get(Timeline.key(f, s, e)));
+    }
+
+    private void subLine() {
+        sub.setText("Season " + shown.number() + " · " + line(shown));
     }
 
     private String line(Film.Season s) {
@@ -122,7 +133,7 @@ final class Episodes extends Main.Part {
         chosen = row;
         row.setSelected(true); // lit while focus is in its episodes
         shown = s;
-        FilmPage.remarkView(sub);
+        subLine();
         m.pix.trim(stills, true);
         stills.clear();
         about = List.of();
@@ -142,7 +153,8 @@ final class Episodes extends Main.Part {
     }
 
     // The design's episode row: its still, "8 · Better Call Saul", "47m · Watching · 19 min left", a line of its
-    // overview; after the next one to watch (upTo), no still (none loaded) and "Not watched yet" instead.
+    // overview; after the next one to watch (upTo): "Episode 8", no still (none loaded) and "Not watched yet" (titles
+    // spoil too).
     private LinearLayout episodeRow(Film.Season s, int episode) {
         LinearLayout r = m.ux.row("", "", "", v -> m.sourcesScreen.showSources(f, c, s.number(), episode, null, false));
         r.removeViewAt(1); // no end label: the still goes first instead
@@ -163,8 +175,9 @@ final class Episodes extends Main.Part {
         lines.addView(plot);
         Runnable set = () -> { // now, and again by remark(): /season came, or the marks
             Film.Episode a = about.stream().filter(x -> x.number() == episode).findFirst().orElse(null);
-            name.setText(Film.title(episode, a));
             Timeline.Point p = m.marks.get(Timeline.key(f, s.number(), episode));
+            boolean hide = Timeline.hidden(upTo, s.number(), episode, p);
+            name.setText(Film.title(episode, hide ? null : a));
             SpannableStringBuilder d = new SpannableStringBuilder(a != null && a.runtime() > 0 ? a.runtime() + "m" : "");
             String airs = a == null ? "" : Film.airs(a.airDate(), LocalDate.now()); // not out yet: when it is
             if (!airs.isEmpty()) d.append(d.length() > 0 ? " · " : "").append(airs);
@@ -178,7 +191,6 @@ final class Episodes extends Main.Part {
                     d.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
             line.setText(d);
-            boolean hide = Timeline.hidden(upTo, s.number(), episode, p);
             plot.setText(hide ? "Not watched yet" : a == null ? "" : a.overview());
             if (!hide && a != null && !a.still().isEmpty() && still.getTag() == null) still.setTag(Main.STILL + a.still());
             int in = Timeline.state(p) == Timeline.State.WATCHING ? p.percent() : 0; // the design's bar on the still
