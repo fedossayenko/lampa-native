@@ -754,6 +754,11 @@ shaping; custom-drawn rows would only save Java heap, which is 3–6 MB (log row
     - DDD (branch sleep-timer): screen kept on only while playing; Sleep timer (End of episode, 30/60/90 min);
       `stop_after_item`; Down on the next-episode card = Stop here.
 
+17. **Next in the collection, spoiler-safe episodes** (research 2026-12-28 part 4, user yes), built 2026-12-28: after a
+    finished film's grade (or Later) a bar "Next: <title> ▶" opens the collection's next part released and not watched
+    (worker /card `next`: ids by full release date, up to today); Episodes hides the still, title and overview of episodes
+    after the next unwatched one ("Episode N · Not watched yet"), never while the marks are unknown.
+
 ## Needs from you
 
 - A TMDB key (free account at themoviedb.org): copy the "API Read Access Token" (the "API Key" also works),
