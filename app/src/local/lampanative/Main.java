@@ -854,9 +854,18 @@ public class Main extends Activity {
     }
 
     Answer ask(String path, byte[] body, String type) throws IOException {
+        return ask(path, body, type, null);
+    }
+
+    // The same with the CUB sign-in when one is given (/voice/find's themes read the account's candidates).
+    Answer ask(String path, byte[] json, Cub.Account cub) throws IOException {
+        return ask(path, json, "application/json", cub);
+    }
+
+    Answer ask(String path, byte[] body, String type, Cub.Account cub) throws IOException {
         token(); // read again after a refusal, or a missing one is told here (open() sends it)
         HttpURLConnection c = open(Home.worker + path, 30000); // TorBox can take a while
-        Answer a = send(c, body, type);
+        Answer a = send(cub == null ? c : withCub(c, cub), body, type);
         if (a.code() == 401 || a.code() == 403) Net.token = null; // set up again: read the file next time
         return a;
     }
