@@ -616,6 +616,53 @@ shaping; custom-drawn rows would only save Java heap, which is 3–6 MB (log row
     35 subrequests at most, 27 of the cron's 32 Worker invocations; again every two weeks); rated by every US certification a title has, dubs as `/streams` would list them (zamunda.life cached or
     seeded; the addon's 🇷🇺 seeded). "PG or 12" on the board is the US rating up to PG only: TMDB's other countries aren't asked.
 
+14. **Suggestions** (research-2026-12-28 part 2, "Recommended order" 1–4; built 2026-12-28, not on the stick or deployed yet).
+    Each claim checked first against the code and D1:
+    - **14a. The kids' taste apart.** Checked: For you seeded from every grade (no kids' split in `refreshForYou`); 98 graded
+      titles are in `kids_titles` (Pixar, Ghibli, Kung Fu Panda…), Zathura isn't (PG family, not in the lists' pages);
+      grades' cards carry no genres (51 of 465), so the rule needs TMDB. Rule (`kidsTitle`): Animation, Family or Kids and
+      every US rating G/PG/TV-Y..TV-PG (`kidsRated`, now shared with Kids mode's own check), asked in the seed's existing
+      TMDB call (release_dates/content_ratings appended: no new subrequest), kept in `recs.kids` (old rows asked again at
+      NAMELESS a run, ~1.5 days), or in `kids_titles` with ok = 1. On the real grades (/card): Zathura, Puss in Boots, Kung
+      Fu Panda, Alvin, DuckTales, Stuart Little, Spy Kids, Benedict Society are kids'; Knives Out, Inception, Harry Potter,
+      Back to the Future, Guardians aren't (Spider-Verse and Howl's Moving Castle are, PG animation, as Kids mode lists
+      them). Kids' grades (best of the household's accounts) and kids' titles the play log shows played to 70 % seed
+      foryou "kids" (the household's: Kids mode has no account; [id, type] only), which /kids/home shows first as
+      "For you" (4+), held to Kids' rules (rated for kids, a dub in the languages asked), not repeated in the rows below.
+    - **14b. Curated rows.** The hourly cron's own call `GET /curate/refresh` (its own 50 subrequests; 28 of the 32
+      invocations with Kids' 24) per account: a pool of ≤150 (For you's 60, New in 4K's newest 40, up to 50 less-known
+      recommendations of the Loved/Liked: 200–5,000 votes, TMDB 7+, out on digital), never graded, marked, played to 90 %
+      or given up on, nor a kids' title; once a night (02 UTC, or while none were made) the LLM gets the taste (newest
+      Loved/Liked/Disliked, grown-ups' only) and the pool's ids and answers 3 rows with a reason each; `curatedRows`
+      keeps only pool ids, each once, ≤2 per franchise (the title's first two words before a colon or number: no TMDB
+      collections, which would cost a call each), ≥30 % under 5k votes (the last well-known picks give way to unused gems),
+      12 a row, 4+. LLM: Anthropic's Messages API (`CLAUDE_MODEL` claude-haiku-5-5, low effort) when the secret
+      `ANTHROPIC_API_KEY` exists (not set yet), else or on its failure Workers AI's Llama 3.3 70B (voice's). D1 `curated`
+      (foryou.sql). /mine: the curator's rows right after Continue browsing, titled by their reason; For you, New in 4K and
+      the rest without their cards (each card once on Home). **Tonight**: checked: the fallback model gets the taste and
+      answers titles free-form (graded ones came back); now a theme without the home server's answer is sent with its
+      label (`Voice.findBody` "theme") and the CUB sign-in, and the worker (`themeFromPool`) has the model choose from the
+      account's pool minus graded, marked and "Not:" titles ("With the kids": the kids' For you, then Kids mode's popular
+      titles with a dub); On my services and spoken requests stay as they were; the home server's path is unchanged.
+    - **14c. For you fixes.** Checked: Dune: Part Three (18 Dec, cinemas) and Practical Magic 2 were in For you; nothing
+      read the play log. Out on digital (`digitalState`): a series once aired; a film over 120 days after its release
+      (studios' digital windows are 17–90 days), a newer one only when TMDB's release_dates have type 4/5/6 (D1 `digital`,
+      ≤6 asks a run inside For you's 25, again every 3 days); no date or later: not. Given up on (`playLessons`): stopped
+      under 40 % in 2 sittings (plays 6 h apart: The Gentlemen's 6 releases one evening is one sitting), never further:
+      a Bad seed (−1) and never picked (on the real log only Wildwood so far; played titles already left For you through
+      CUB's history, so the gain is the negative signal). Per genre: TMDB's first genre at most a third of the picks so far
+      (2 while short), the rest wait at the end (`spread`; grown-ups' only: the kids' are mostly animation).
+    - **14d. Watch again, Because you loved X.** In the same curator run: Watch again = Loved grown-up films (not kids')
+      with no timeline point and no play for a year (/mine also drops one CUB's history played this year), a different 12 a
+      day; Because you loved X = the three newest Loved grown-up films' kept TMDB recommendations (For you's bar, out on
+      digital), 12 a row, under New in 4K; Watch again last.
+    - **Memory**: up to 3 + 3 + 1 rows more on Home, 12 cards each (84 cards at most, cut by the each-card-once rule).
+      Posters load only near the screen (rule 2), so a row costs its card views (~a few KB each), not bitmaps; not
+      measured on the stick yet (`tools/measure.sh` when the TV is free).
+    - Tests: worker/native.test.js (the split, drops, digital, genre cap, kids Home row, curator rows and checks, Anthropic
+      and its fallback, Tonight's pool), app VoiceTest (the theme in /voice/find's body). Deploy needs `./setup.sh` (the
+      ALTER for `recs.kids`, tables `digital` and `curated`).
+
 ## Needs from you
 
 - A TMDB key (free account at themoviedb.org): copy the "API Read Access Token" (the "API Key" also works),
