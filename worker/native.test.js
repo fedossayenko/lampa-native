@@ -4326,7 +4326,7 @@ test('For you: one genre at most a third of the row as it fills (two while short
     [101, 102, 107, 108, 103, 104, 105, 106, 109]);
 });
 
-// The curator: candidates from the worker's own data, the model's rows checked, Because you loved X and Watch again.
+// The curator: candidates from the worker's own data, the model's rows checked, Because you loved X.
 function curatorEnv(extra = {}) {
   const grades = { '42:7': {} };
   const film = (id, name) => ({ title: name, original_title: name });
@@ -4353,7 +4353,7 @@ const MODEL_ROWS = { rows: [
   { title: 'Too short', ids: ['m214', 'm999'] },
 ] };
 
-test('curator: the model chooses from the candidates only; each once, 2 a franchise, 30 % less known; Home shows its rows, Because you loved, Watch again', async () => {
+test('curator: the model chooses from the candidates only; each once, 2 a franchise, 30 % less known; Home shows its rows and Because you loved; no Watch again', async () => {
   const e = curatorEnv({ AI: { calls: [], async run(model, input) { this.calls.push([model, input]); return { response: JSON.stringify(MODEL_ROWS) }; } } });
   globalThis.fetch = async () => new Response('down', { status: 500 });
   assert.equal((await worker.fetch(new Request('https://w/curate/refresh', { headers: {} }), e)).status, 403);
@@ -4377,12 +4377,10 @@ test('curator: the model chooses from the candidates only; each once, 2 a franch
     bm(2, 'history', 'movie', Date.now(), { id: 5, title: 'Five' })]) });
   const { rows } = await (await getMine(e)).json();
   const shown = Object.fromEntries(rows.map(([t, l]) => [t, l.map((c) => c[0])]));
-  assert.deepEqual(rows.map(([t]) => t), ['Clever crime', 'Saga night', 'For you', 'Because you loved Knives Out', 'Watch again'],
-    'one Because you loved (BECAUSE_ROWS): Home\'s cards kept to 48 more');
+  assert.deepEqual(rows.map(([t]) => t), ['Clever crime', 'Saga night', 'For you', 'Because you loved Knives Out'],
+    'one Because you loved (BECAUSE_ROWS): Home\'s cards kept to 36 more');
   assert.deepEqual(shown['For you'], [202, 203, 204, 205, 206, 207, 208, 209, 213, 214], 'without the curator\'s and what was played');
   assert.deepEqual(shown['Because you loved Knives Out'], [103, 104, 105, 106, 107], 'each card once on Home');
-  assert.deepEqual(shown['Watch again'].sort((a, b) => a - b), [1, 2, 3, 4, 6],
-    'Loved, not the kids\' 9, not 8 (a timeline point this year), not 5 (played in Lampa this year)');
 });
 
 test('curator: Anthropic\'s Messages API when the worker has ANTHROPIC_API_KEY (Haiku), else or on its failure Workers AI', async () => {
@@ -4480,11 +4478,12 @@ test('curator: Because you loved X from the newest Loved with 4 usable films; on
   // rows overlapping the curator's on Home: what an earlier row shows leaves, then the 4 are counted
   const card = (id) => [id, 'movie', `T${id}`, '2020', '/p.jpg', 70, ''];
   e.DB.raw.prepare('UPDATE curated SET extra = ?').run(JSON.stringify([['Because you loved A', [200, 201, 140, 141].map(card)],
-    ['Watch again', [1, 2, 3, 4, 6].map(card)]]));
+    ['Watch again', [1, 2, 3, 4, 6].map(card)]])); // an older night's row: hidden
   cub({ 'users/get': { user: { id: 42 } }, 'bookmarks/dump': cubDump([]) });
   const { rows } = await (await getMine(e)).json();
   assert.ok(rows.every(([, l]) => l.length >= 4), JSON.stringify(rows.map(([t, l]) => [t, l.length])));
   assert.ok(!rows.some(([t]) => t === 'Because you loved A'), '200 and 201 are the curator\'s (Saga night): 2 left');
+  assert.ok(!rows.some(([t]) => t === 'Watch again'), 'Watch again is hidden, an older row too');
 });
 
 test('curator: a row named as one of Home\'s own, as a Because you loved row, or twice, is dropped', async () => {
@@ -4547,26 +4546,6 @@ test('Tonight: whatever is slow (CUB, Anthropic, the free model), a theme answer
   assert.ok(r.done && r.done.status === 502 && r.ms <= 26100, `${r.ms} ms`);
 });
 
-test('curator: Watch again shows a different dozen a day, every Loved film in turn', async () => {
-  const grades = { '42:7': {} };
-  for (let id = 1001; id <= 1040; id++) grades['42:7'][`movie_${id}`] = { g: 2, t: id, card: { title: `L${id}`, original_title: `L${id}` } };
-  const e = gradedEnv(grades);
-  e.AI = { async run() { return { response: '{}' }; } };
-  const title = e.DB.raw.prepare("INSERT INTO titles (type, id, card, votes, seen, en) VALUES ('movie', ?, ?, 1, 1, ' ')");
-  for (let id = 1001; id <= 1040; id++) title.run(id, JSON.stringify([id, 'movie', `L${id}`, '2020', '/p.jpg', 70, '']));
-  e.DB.raw.prepare("INSERT INTO foryou (who, cards, t, why) VALUES ('42:7', '[]', 1, '{}')").run();
-  globalThis.fetch = async () => new Response('down', { status: 500 });
-  const days = [];
-  for (let d = 0; d < 4; d++) {
-    await curate(e, Date.UTC(2026, 11, 28 + d, 5, 23));
-    const extra = JSON.parse(e.DB.raw.prepare('SELECT extra FROM curated').get().extra);
-    days.push(extra.find(([t]) => t === 'Watch again')[1].map((c) => c[0]));
-  }
-  assert.ok(days.every((d) => d.length === 12));
-  assert.equal(new Set(days.map(String)).size, 4, 'each day another dozen');
-  assert.equal(new Set(days.flat()).size, 40, 'all 40 in four days');
-});
-
 test('Tonight: D1 failing (or no curated table) is the free-form way; "With the kids" after a slow CUB still ends by 26 s', async () => {
   const e = curatorEnv();
   e.DB.raw.exec('DROP TABLE curated');
@@ -4619,20 +4598,12 @@ test('play a series\' episode: a disc file (.m2ts) ends the playlist before it; 
   assert.deepEqual(res.playlist.map(([s, ep, , name]) => [s, ep, name]), [[1, 9, 'Show.S01E09.mkv']]);
 });
 
-test('curator: Watch again leaves out Not interested and Finish later, not Watched it; nightly, or each hour until rows are made', async () => {
+test('curator: nightly, or each hour until rows are made; no Watch again', async () => {
   const e = curatorEnv({ AI: { calls: 0, async run() { this.calls++; return { response: JSON.stringify(MODEL_ROWS) }; } } });
-  const mark = e.DB.raw.prepare("INSERT INTO marks (who, card, mark, t) VALUES ('42:7', ?, ?, 1)");
-  mark.run('movie_3', 'viewed');
-  mark.run('movie_4', 'thrown');
-  mark.run('movie_6', 'scheduled');
   globalThis.fetch = async () => new Response('down', { status: 500 });
   await curate(e, Date.UTC(2026, 11, 28, 5, 23)); // not the night's hour, but no rows yet: made
   const row = () => e.DB.raw.prepare('SELECT extra, t FROM curated').get();
-  const again = (json) => JSON.parse(json).find(([t]) => t === 'Watch again')[1].map((c) => c[0]).sort((a, b) => a - b);
-  assert.deepEqual(again(row().extra), [1, 2, 3, 5]);
-  cub({ 'users/get': { user: { id: 42 } }, 'bookmarks/dump': cubDump([]) });
-  const { rows } = await (await getMine(e)).json();
-  assert.deepEqual(rows.find(([t]) => t === 'Watch again')[1].map((c) => c[0]).sort((a, b) => a - b), [1, 2, 3, 5]);
+  assert.ok(!JSON.parse(row().extra).some(([t]) => t === 'Watch again'));
   const t = row().t;
   await curate(e, Date.UTC(2026, 11, 28, 6, 23));
   assert.equal(row().t, t, 'rows made: the other hours skip the rebuild');

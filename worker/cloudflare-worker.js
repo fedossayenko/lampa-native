@@ -2986,9 +2986,8 @@ function kidsTitle(d, type) {
 // last played, and the titles given up on: stopped under DROP_UNDER % in DROP_TRIES sittings, never further.
 async function playLessons(env) {
   const rows = (await env.DB.prepare('SELECT card, t, percent FROM play_log WHERE card IS NOT NULL ORDER BY t').all()).results;
-  const furthest = new Map(), sittings = new Map(), last = new Map(), reported = new Map(); // sittings: each one's furthest %
+  const furthest = new Map(), sittings = new Map(), reported = new Map(); // sittings: each one's furthest %
   for (const r of rows) {
-    last.set(r.card, r.t); // any play, for Watch again
     // a play with no report yet (percent null: /play makes the row before DDD starts; a failed start, a lost report)
     // says nothing about the film: not a stop, nor a sitting; sittings are told apart by the reported plays only, so a
     // failed start doesn't hide the stop minutes after it
@@ -3004,7 +3003,7 @@ async function playLessons(env) {
   // evening and 35 % the next is a film watched in short sittings, not one dropped)
   const dropped = new Set([...sittings].filter(([k, n]) => n.length >= DROP_TRIES && furthest.get(k) < DROP_UNDER
     && n.at(-1) <= n.at(-2)).map(([k]) => k));
-  return { furthest, dropped, last };
+  return { furthest, dropped };
 }
 
 // Whether a recommendation can be watched now: a series once it aired; a film out in cinemas over DIGITAL_DAYS ago
@@ -3189,9 +3188,6 @@ async function refreshForYou(env) {
 //   Liked (under GEM_VOTES votes, TMDB 7+, out on digital); never what was graded, marked, played to 90 % or given up on
 //   (the play log), nor a kids' title (theirs is Kids mode's). /mine leaves out what CUB's history has played since.
 // - Because you loved X (BECAUSE_ROWS), from the newest Loved grown-up film with ROW_MIN usable recommendations.
-// - Watch again: Loved grown-up films with no timeline point and no play for WATCH_AGAIN_AFTER (not ones marked Not
-//   interested or Finish later; Watched it is fine), a different dozen a day
-//   (by id, the start moved on a row's worth daily: lampaHash of day + id kept each id length in id order).
 // - the LLM's CURATED_ROWS rows with a reason each for a title
 //   ("Because you loved Knives Out", "Hidden gems"), checked by curatedRows: candidates only, each once, FRANCHISE_MAX a
 //   franchise, GEM_SHARE under GEM_VOTES votes.
@@ -3200,7 +3196,7 @@ async function refreshForYou(env) {
 const CURATE_FETCH = 30;
 const CURATE_HOUR = 2; // UTC: the night's quiet hour (Kids' titles aren't refreshed then)
 const CURATE_EVERY = 20 * 3600e3;
-const CURATED_ROWS = 2; // with BECAUSE_ROWS and Watch again: 48 cards at most more on Home (review 2: Posters' near-screen
+const CURATED_ROWS = 2; // with BECAUSE_ROWS: 36 cards at most more on Home (review 2: Posters' near-screen
 // walk and showMine's rebuild grow with the cards; Home was 160)
 const CURATED_CARDS = 12; // a row: Home's memory is its views (posters only near the screen), so the new rows stay short
 const ROW_MIN = 4;
@@ -3210,7 +3206,6 @@ const GEMS_MAX = 50;
 const GEM_VOTES = 5000;
 const GEM_SHARE = 0.3;
 const FRANCHISE_MAX = 2;
-const WATCH_AGAIN_AFTER = 365 * 86400e3;
 const BECAUSE_ROWS = 1; // from the newest Loved with ROW_MIN usable recommendations
 const CLAUDE_MODEL = 'claude-haiku-5-5';
 const CLAUDE_MS = 25000;
@@ -3229,7 +3224,7 @@ function franchise(name) {
 // -> [[title, [Home card]]]
 // Home's own rows' titles, which the app may act on ("For you", "Continue browsing"…), and the nightly "Because you
 // loved X" (its X changes after the night's rows were made): never a curated row's title, nor one title twice.
-const HOME_TITLES = ['Continue browsing', 'For you', 'New in 4K', 'My list', 'Finish later', 'Rate what you watched', 'Watch again'];
+const HOME_TITLES = ['Continue browsing', 'For you', 'New in 4K', 'My list', 'Finish later', 'Rate what you watched'];
 const titleKey = (t) => String(t).trim().toLowerCase();
 const ownTitle = (t) => HOME_TITLES.some((h) => titleKey(h) === titleKey(t)) || titleKey(t).startsWith('because you loved');
 function curatedRows(said, pool) {
@@ -3375,7 +3370,7 @@ async function refreshCurated(env, now) {
   const budget = { left: CURATE_FETCH };
   const night = new Date(now).getUTCHours() === CURATE_HOUR;
   for (const a of accounts) {
-    // the whole rebuild (pool, Because you loved, Watch again, the model) once a night, or until its rows are made: the
+    // the whole rebuild (pool, Because you loved, the model) once a night, or until its rows are made: the
     // other hours' runs would spend the 10 ms of CPU and TMDB's cards on the same answer
     if (!night && a.picked) continue;
     const g = await gradeFields(env, a.who);
@@ -3409,7 +3404,7 @@ async function refreshCurated(env, now) {
       });
     }
     const gemKeys = [...gems].sort((x, y) => y[1] - x[1]).slice(0, GEMS_MAX).map(([k]) => k.split('_'));
-    // Because you loved X and Watch again: their cards with the gems'.
+    // Because you loved X: its cards with the gems'.
     // The newest Loved first; one with under ROW_MIN usable recommendations gives way to the next. (More rows: /mine
     // shows each card once.)
     const because = [];
@@ -3423,25 +3418,13 @@ async function refreshCurated(env, now) {
       if (these.length < ROW_MIN) continue;
       because.push([have.get(k).name, these.map(([type, id]) => [type, Number(id)])]);
     }
-    // Watch again: not one marked Not interested or Finish later (Watched it is what Watch again is about)
-    const shelved = new Set(marks.filter((m) => m.who === a.who && (m.mark === 'thrown' || m.mark === 'scheduled')).map((m) => m.card));
-    const loved = Object.entries(g).filter(([k, v]) => /^movie_\d+$/.test(k) && v?.g === 2 && !isKids(k) && !shelved.has(k));
-    const hashes = loved.map(([, v]) => lampaHash(v.card?.original_title || v.card?.title || ''));
-    const recent = new Set((await env.DB.prepare('SELECT hash FROM timeline WHERE updated > ? AND hash IN (SELECT value FROM json_each(?))')
-      .bind(now - WATCH_AGAIN_AFTER, JSON.stringify(hashes)).all()).results.map((r) => r.hash));
-    // a different dozen a day: by id, the start moved on by a row's worth each day (twice that taken: some lack a card)
-    const eligible = loved.filter(([k], i) => !recent.has(hashes[i]) && !(lessons.last.get(k) > now - WATCH_AGAIN_AFTER))
-      .map(([k]) => Number(k.split('_')[1])).sort((x, y) => x - y);
-    const start = eligible.length ? (Math.floor(now / 86400e3) * CURATED_CARDS) % eligible.length : 0;
-    const again = [...eligible.slice(start), ...eligible.slice(0, start)].slice(0, 2 * CURATED_CARDS).map((id) => ['movie', id]);
-    const wanted = [...gemKeys.map(([type, id]) => [type, Number(id)]), ...because.flatMap(([, l]) => l), ...again];
+    const wanted = [...gemKeys.map(([type, id]) => [type, Number(id)]), ...because.flatMap(([, l]) => l)];
     const found = await englishCards(env, wanted, wanted.map(() => null), budget);
     const cardOfKey = new Map(wanted.map(([type, id], i) => [`${type}_${id}`, found[i]]));
     gemKeys.forEach(([type, id]) => add(type, Number(id), cardOfKey.get(`${type}_${id}`)));
     pool.splice(POOL_MAX);
     const cardsOf = (list) => list.map(([type, id]) => cardOfKey.get(`${type}_${id}`)).filter(Boolean);
-    const extra = [...because.map(([name, l]) => [`Because you loved ${name}`, cardsOf(l)]),
-      ['Watch again', cardsOf(again).slice(0, CURATED_CARDS)]].filter(([, l]) => l.length >= ROW_MIN);
+    const extra = because.map(([name, l]) => [`Because you loved ${name}`, cardsOf(l)]).filter(([, l]) => l.length >= ROW_MIN);
     let { rows, picked, by } = a;
     if ((night || !picked) && !(now - picked < CURATE_EVERY) && pool.length >= ROW_MIN * CURATED_ROWS) {
       const said = await askModel(env, CURATE_PROMPT, `${tasteLines(g, (k) => !isKids(k))}\n\nCandidates:\n${poolLines(pool)}`, 4000, CURATE_MS);
@@ -3739,7 +3722,7 @@ async function extLearned(env) {
 // A graded film is watched: out of My list, Finish later and Continue browsing; a graded series may be
 // watched on, so only "not mine" (skip) takes it out.
 // Rows: Continue browsing, the curator's rows (refreshCurated), For you, New in 4K (both made by the hourly cron), Because
-// you loved X, My list, Finish later, Rate what you watched, Watch again.
+// you loved X, My list, Finish later, Rate what you watched.
 // Continue browsing: Lampa's (favorite.js continues): the series in the history, newest first, 19 at most; here
 // also the films being watched (3 min in, under 90 %: the timeline; shorter is a try of a release, ~2 min of its
 // sound and picture; their film page still resumes from 10 s), which Lampa's main screen leaves out. Out of it:
@@ -3849,8 +3832,7 @@ async function mine(request, env) {
   const played = new Set(all.map(keyOf));
   const unseen = (type, id) => !played.has(`${type}_${id}`) && !(`${type}_${id}` in grades) && !marks[`${type}_${id}`];
   // The curator's rows (refreshCurated): its picks first, then For you without them, New in 4K, Because you loved X;
-  // each card once in them, a row of ROW_MIN at least. Watch again: Loved films not played in Lampa for a year either
-  // (CUB's history; the cron knows only the timeline and the play log).
+  // each card once in them, a row of ROW_MIN at least.
   const onHome = new Set();
   // a row's cards kept, checked (min) and claimed in one pass: a later row never shows what an earlier one does
   const newOnHome = (cards, keep, max, min = 0) => {
@@ -3869,16 +3851,8 @@ async function mine(request, env) {
   const in4k = uhd.filter((r) => unseen(r.type, r.id) && !onHome.has(`${r.type}_${r.id}`)).slice(0, 20) // 20 parsed, not 100
     .map((r) => JSON.parse(r.card));
   in4k.forEach((c) => onHome.add(`${c[1]}_${c[0]}`));
-  const lastPlayed = new Map();
-  for (const b of all) if (!lastPlayed.has(keyOf(b))) lastPlayed.set(keyOf(b), Number(b.time) || 0); // newest first
-  const extra = JSON.parse(curated[0]?.extra || '[]');
-  const watchAgain = (c) => grades[`${c[1]}_${c[0]}`] === 2 && !['thrown', 'scheduled'].includes(marks[`${c[1]}_${c[0]}`])
-    && !(lastPlayed.get(`${c[1]}_${c[0]}`) > Date.now() - WATCH_AGAIN_AFTER);
-  const [loved, again] = [[], []];
-  for (const [title, cards] of extra) {
-    const kept = rowsOf([[title, cards]], title === 'Watch again' ? watchAgain : unseenCard);
-    (title === 'Watch again' ? again : loved).push(...kept);
-  }
+  // ponytail: an older curated.extra may still hold "Watch again" (hidden 12-28) until tonight's rebuild
+  const loved = rowsOf(JSON.parse(curated[0]?.extra || '[]').filter(([title]) => title !== 'Watch again'), unseenCard);
   // A series tile's line in Continue browsing: its episode to go on with, the one after
   // the furthest watched, aired: "S3 E5 · up next", or "S1 E7 · 12m left" while it is being watched.
   const nextOf = new Map();
@@ -3968,7 +3942,7 @@ async function mine(request, env) {
   coming.sort((a, b) => (a[0] || '9').localeCompare(b[0] || '9') || rank.indexOf(a[3]) - rank.indexOf(b[3]));
   const rows = [];
   for (const [title, cards] of [['Continue browsing', continuing.map(cardFor)], ...picked, ['For you', forYou], ['New in 4K', in4k],
-    ...loved, ...lists.slice(1).map(([title, l]) => [title, l.map(cardFor)]), ...again]) {
+    ...loved, ...lists.slice(1).map(([title, l]) => [title, l.map(cardFor)])]) {
     if (cards.length) rows.push([title, cards]);
   }
   const left = {}, percent = {}; // percent: how far in, for the app's Continue tile bar

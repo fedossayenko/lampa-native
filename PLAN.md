@@ -655,7 +655,8 @@ shaping; custom-drawn rows would only save Java heap, which is 3–6 MB (log row
     - **14d. Watch again, Because you loved X.** In the same curator run: Watch again = Loved grown-up films (not kids')
       with no timeline point and no play for a year (/mine also drops one CUB's history played this year), a different 12 a
       day; Because you loved X = the three newest Loved grown-up films' kept TMDB recommendations (For you's bar, out on
-      digital), 12 a row, under New in 4K; Watch again last.
+      digital), 12 a row, under New in 4K; Watch again last. **Watch again hidden 2026-12-28** (user): the row and its
+      code removed; /mine drops an older night's row until the 02 UTC rebuild.
     - **Memory**: up to 3 + 3 + 1 rows more on Home, 12 cards each (84 cards at most, cut by the each-card-once rule).
       Posters load only near the screen (rule 2), so a row costs its card views (~a few KB each), not bitmaps; not
       measured on the stick yet (`tools/measure.sh` when the TV is free).
