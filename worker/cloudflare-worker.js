@@ -118,17 +118,8 @@ async function mdblist(request, env, type, id, ctx) {
     return corsError(request, 'Bad request: "ids" must be 1-200 TMDB ids.', 400);
   }
   const ask = async () => {
-    const res = await fetch(`https://api.mdblist.com/tmdb/${type}?apikey=${env.MDBLIST_API_KEY}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ids: ids.map(String) }),
-      ...within(),
-    });
-    if (!res.ok) return corsError(request, `MDBList ${res.status}`, res.status);
-    const json = await res.json();
-    const body = {};
-    for (const m of Array.isArray(json) ? json : []) if (m.ids && m.ids.tmdb) body[m.ids.tmdb] = ratingsOf(m);
-    return scores(res, body);
+    const { res, body } = await mdbBatch(env, type, ids);
+    return body ? scores(res, body) : corsError(request, `MDBList ${res.status}`, res.status);
   };
   if (typeof caches === 'undefined') return ask();
   const key = new Request(`https://cap.invalid/mdblist/${type}/${[...new Set(ids.map(Number))].sort((a, b) => a - b).join(',')}`);
@@ -138,6 +129,21 @@ async function mdblist(request, env, type, id, ctx) {
   const res = await ask();
   if (res.ok) ctx ? ctx.waitUntil(caches.default.put(key, res.clone())) : await caches.default.put(key, res.clone());
   return res;
+}
+
+// MDBList's scores of up to 200 TMDB ids of one type ('movie' | 'show'): {res, body: {"<id>": ratings}} (no body: failed).
+async function mdbBatch(env, type, ids) {
+  const res = await fetch(`https://api.mdblist.com/tmdb/${type}?apikey=${env.MDBLIST_API_KEY}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids: ids.map(String) }),
+    ...within(),
+  });
+  if (!res.ok) return { res };
+  const json = await res.json();
+  const body = {};
+  for (const m of Array.isArray(json) ? json : []) if (m.ids && m.ids.tmdb) body[m.ids.tmdb] = ratingsOf(m);
+  return { res, body };
 }
 
 // The Lampa plugin's film grades, shared by every Lampa signed in to the same CUB account + profile (D1 grades).
@@ -644,12 +650,82 @@ async function upTo(p, ms, fallback) {
   }
 }
 
+// Home's best-reviewed rows: [title, type, TMDB discover query]. Candidates are TMDB's (2 pages: the 40 most voted or
+// popular), ranked by the film page's verdict (verdictOf, MDBList: RT, Metacritic, IMDb...), "Good" (70) and up, which
+// is also the score their cards show; only titles the critics reviewed, each film in one row. Films only once out to stream or rent (release types 4 digital, 5 physical: a
+// cinema-only or festival film has nothing to play yet). In January and February the year's row is last year's.
+const BEST_MIN = 70;
+const BEST_MAX = 20;
+function bestQueries(now) {
+  const day = (ms) => new Date(ms).toISOString().slice(0, 10);
+  const today = day(now);
+  const at = new Date(now);
+  const year = at.getUTCFullYear() - (at.getUTCMonth() < 2 ? 1 : 0);
+  const home = `&with_release_type=4|5&release_date.lte=${today}`;
+  return [
+    [`Best of ${year}`, 'movie', `${home}&primary_release_date.gte=${year}-01-01&primary_release_date.lte=${year}-12-31`
+      + '&vote_count.gte=100&sort_by=vote_count.desc'],
+    // out at home in the last 60 days, and new (a classic's new digital release isn't)
+    ['Best new at home', 'movie', `${home}&release_date.gte=${day(now - 60 * 864e5)}`
+      + `&primary_release_date.gte=${day(now - 365 * 864e5)}&vote_count.gte=20&sort_by=popularity.desc`],
+    ['Best new series', 'tv', `&first_air_date.gte=${day(now - 365 * 864e5)}&first_air_date.lte=${today}`
+      + '&vote_count.gte=30&sort_by=popularity.desc'],
+  ];
+}
+
+// The rows, built once a day at this location (6 TMDB calls, 2 MDBList batches); [] without MDBList; null: failed.
+async function bestRows(env, ctx, now = Date.now()) {
+  if (!env.MDBLIST_API_KEY) return [];
+  const key = new Request(`https://best.cache/v3/${new Date(now).toISOString().slice(0, 10)}`);
+  if (typeof caches !== 'undefined') {
+    const hit = await caches.default.match(key);
+    if (hit) return hit.json();
+  }
+  const queries = bestQueries(now);
+  const found = await Promise.all(queries.map(async ([, type, query]) => {
+    const pages = await Promise.all([1, 2].map(async (page) => {
+      const res = await tmdb(env, `discover/${type}`, `${query}&include_adult=false&page=${page}`);
+      if (!res.ok) throw new Error(`discover/${type} TMDB ${res.status}`);
+      return (await res.json()).results || [];
+    }));
+    const seen = new Set();
+    return pages.flat().filter((m) => m.poster_path && !seen.has(m.id) && seen.add(m.id));
+  }));
+  const scored = {};
+  for (const type of ['movie', 'tv']) {
+    const ids = [...new Set(found.filter((_, i) => queries[i][1] === type).flat().map((m) => m.id))];
+    if (!ids.length) continue;
+    const { res, body } = await mdbBatch(env, type === 'tv' ? 'show' : 'movie', ids.slice(0, 200));
+    if (!body) throw new Error(`MDBList ${res.status}`);
+    scored[type] = body;
+  }
+  // critics' scores required (a film: RT or Metacritic; a series: Metacritic, as RT's series scores can be 5 reviews'):
+  // without them a fandom's votes alone fill the series' row (2026-12: K-dramas with "RT 100%", no Metacritic)
+  const shown = new Set(); // a film once: the new-at-home row leaves out the year's best above it
+  const rows = queries.map(([title, type], i) => [title, found[i]
+    .map((m) => [m, scored[type]?.[m.id] || {}])
+    .filter(([m, r]) => (r.metacritic > 0 || (type === 'movie' && r.tomatoes > 0)) && !shown.has(`${type}${m.id}`))
+    .map(([m, r]) => [m, verdictOf(r)])
+    .filter(([, v]) => v >= BEST_MIN)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, BEST_MAX)
+    .map(([m, v]) => { shown.add(`${type}${m.id}`); const c = cardOf(m, type); c[5] = v; return c; })])
+    .filter(([, cards]) => cards.length >= 5);
+  if (typeof caches !== 'undefined') {
+    const put = caches.default.put(key, new Response(JSON.stringify(rows), { headers: { 'Cache-Control': 'max-age=86400' } }));
+    ctx ? ctx.waitUntil(put) : await put;
+  }
+  return rows;
+}
+const BEST_WAIT = 4000; // Home waits this long for a day's first build; later ones are cached
+
 async function home(request, env, ctx) {
   let rawBytes = 0;
   const country = new URL(request.url).searchParams.get('country') || '';
   const extra = Promise.all([ // beside TMDB's rows; each failing alone (never unhandled: a 502 below doesn't wait)
     top10Rows(env, ctx, country).catch((e) => (console.log('top10', String(e)), null)), // null: Home not kept
-    serviceRows(env, ctx, country).catch((e) => (console.log('services', String(e)), { rows: [], done: false }))]);
+    serviceRows(env, ctx, country).catch((e) => (console.log('services', String(e)), { rows: [], done: false })),
+    upTo(bestRows(env, ctx).catch((e) => (console.log('best', String(e)), null)), BEST_WAIT, null)]); // null: not kept
   const rows = await Promise.all(HOME_ROWS.map(async ([title, path]) => {
     try {
       const res = await tmdb(env, path);
@@ -668,12 +744,13 @@ async function home(request, env, ctx) {
   }));
   const ok = rows.filter(Boolean);
   if (!ok.length) return corsError(request, 'TMDB unavailable.', 502);
-  const [netflix, services] = await extra;
-  ok.unshift(...(netflix || []), ...services.rows); // before TMDB's: what the country watches on Netflix and the others
+  const [netflix, services, best] = await extra;
+  // before TMDB's: what the country watches on Netflix and the others, then the best-reviewed
+  ok.unshift(...(netflix || []), ...services.rows, ...(best || []));
   return new Response(JSON.stringify({ rows: ok }), {
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': netflix && services.done ? 'max-age=3600' : 'no-store', // rows still coming: not kept (the stick serves a day-stale copy)
+      'Cache-Control': netflix && services.done && best ? 'max-age=3600' : 'no-store', // rows still coming: not kept (the stick serves a day-stale copy)
       'X-Raw-Bytes': String(rawBytes),
       'X-Services': services.from || 'built', // the services' rows from this location's cache or built now (measured: the Cache API works on workers.dev)
       ...corsHeaders(request),
@@ -694,6 +771,13 @@ async function home(request, env, ctx) {
 // The verdict comes first in scores: the same weighted average as ratings-patch.js (keep the two in step).
 const NORM = { tomatoes: 1, metacritic: 1, rogerebert: 25, imdb: 10, letterboxd: 20, kp: 10, trakt: 1, tmdb: 1, metacriticuser: 10 };
 const WEIGHTS = { tomatoes: 4, metacritic: 3, imdb: 3, kp: 2, rogerebert: 1, trakt: 1, tmdb: 1, metacriticuser: 1, letterboxd: 0.5 };
+// The verdict's number (0-100) from MDBList's ratings, null under 3 of them: a weighted average of each made 0-100.
+function verdictOf(r) {
+  const got = Object.keys(WEIGHTS).filter((k) => r[k] > 0);
+  if (got.length < 3) return null;
+  const sum = (f) => got.reduce((s, k) => s + f(k), 0);
+  return Math.round(sum((k) => r[k] * NORM[k] * WEIGHTS[k]) / sum((k) => WEIGHTS[k]));
+}
 const VERDICTS = [[80, 'Excellent'], [70, 'Good'], [60, 'Decent'], [50, 'Mixed'], [0, 'Poor']];
 const SHOW = [['imdb', 'IMDb', (v) => v.toFixed(1)], ['tomatoes', 'RT', (v) => v + '%'], ['metacritic', 'MC', String],
   ['letterboxd', 'LB', (v) => v.toFixed(1)]];
@@ -751,12 +835,8 @@ async function filmCard(request, env, type, id) {
   const m = await res.json();
 
   const scores = [];
-  const got = Object.keys(WEIGHTS).filter((k) => r[k] > 0);
-  if (got.length >= 3) {
-    const sum = (f) => got.reduce((s, k) => s + f(k), 0);
-    const v = Math.round(sum((k) => r[k] * NORM[k] * WEIGHTS[k]) / sum((k) => WEIGHTS[k]));
-    scores.push([VERDICTS.find(([min]) => v >= min)[1], String(v), v]);
-  }
+  const v = verdictOf(r);
+  if (v != null) scores.push([VERDICTS.find(([min]) => v >= min)[1], String(v), v]);
   if (m.vote_average > 0 && scored(m)) scores.push(['TMDB', m.vote_average.toFixed(1), Math.round(m.vote_average * 10)]);
   for (const [k, label, f] of SHOW) if (r[k] > 0) scores.push([label, f(r[k]), Math.round(r[k] * NORM[k])]);
 

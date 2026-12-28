@@ -22,7 +22,8 @@ Measured on the stick (the same 39 remote presses; details in [docs/measurements
 
 - Home: Continue browsing, My list, For you (with the graded film each pick comes from: "because you loved Up"), New in 4K, Netflix's own Top 10 series and films of your country
   (Settings → Country, from Netflix's weekly lists), what is popular there on Disney+, HBO Max, Prime Video, Apple TV
-  and SkyShowtime (JustWatch's streaming charts, through its site's unofficial API) and TMDB's rows; a tab bar with Search, Coming up and Settings.
+  and SkyShowtime (JustWatch's streaming charts, through its site's unofficial API), the best-reviewed (Best of the year, Best new at home, Best new series:
+  TMDB's picks ranked by the film page's verdict, critics' scores required; with MDBList) and TMDB's rows; a tab bar with Search, Coming up and Settings.
 - Film and series pages: scores (TMDB, IMDb, Rotten Tomatoes, Metacritic, Letterboxd), cast, collection, trailer,
   seasons and episodes with watch marks, every episode's IMDb rating on one grid (⋯ → Episode ratings; IMDb's
   non-commercial datasets with the weekly job of a Mac at home, else TMDB's scores; coloured on IMDb's 9.5/9.0/8.0 steps, or by the series' own quarters when its scores sit lower), Story so far, More like this, a person's films, follow a person, and where

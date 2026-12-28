@@ -5263,3 +5263,59 @@ test('recap: refusals, cut-off answers, API errors, missing summaries, shifted n
   assert.ok((await res.json()).text.length >= 300);
   assert.equal(kept(), 0);
 });
+
+// Home's best-reviewed rows (bestRows): TMDB's candidates ranked by the film page's verdict, critics required
+async function bestHome(now, { mdbFails = false } = {}) {
+  const film = (id) => ({ id, title: `F${id}`, release_date: '2026-05-01', poster_path: `/${id}.jpg`, vote_count: 500 });
+  const ratings = (id, r) => ({ ids: { tmdb: id }, ratings: Object.entries(r).map(([source, value]) => ({ source, value })) });
+  const shows = [11, 12, 13, 14, 15, 16].map((id) => ({ id, name: `S${id}`, first_air_date: '2026-03-01', poster_path: '/s.jpg' }));
+  const good = { tomatoes: 90, metacritic: 80, imdb: 8 }; // verdict 84
+  const answer = (path) => {
+    if (path === '/3/discover/movie') return { results: [1, 2, 3, 4, 5, 6, 7].map(film) };
+    if (path === '/3/discover/tv') return { results: shows };
+    if (path === '/3/movie/popular') return { results: [] }; // a TMDB row: without one Home is a 502
+    if (mdbFails) return null;
+    if (path === '/tmdb/movie') return [ratings(1, { ...good, tomatoes: 60 }), ratings(2, good), ratings(3, { ...good, imdb: 9.5 }),
+      ratings(4, good), ratings(5, good), ratings(6, { imdb: 9, tmdb: 90, trakt: 90 }), ratings(7, { tomatoes: 20, metacritic: 30, imdb: 4 })];
+    if (path === '/tmdb/show') return shows.map((s) => ratings(s.id, s.id === 16 ? { tomatoes: 100, imdb: 9, tmdb: 90 } : good));
+    return null;
+  };
+  const asked = [];
+  globalThis.fetch = async (url) => {
+    asked.push(new URL(url));
+    const body = answer(new URL(url).pathname);
+    return body ? new Response(JSON.stringify(body)) : new Response('down', { status: 500 });
+  };
+  mock.timers.enable({ apis: ['Date'], now: Date.parse(now) });
+  try {
+    const res = await worker.fetch(new Request('https://w/home', { headers: tv }), { ...env, MDBLIST_API_KEY: 'k' }, { waitUntil: () => {} });
+    const best = (await res.json()).rows.filter(([t]) => t.startsWith('Best')).map(([t, cards]) => [t, cards.map((c) => [c[0], c[5]])]);
+    return { best, asked: asked.filter((u) => u.pathname.startsWith('/3/discover/')) };
+  } finally {
+    mock.timers.reset();
+  }
+}
+
+test('best rows: ranked by the verdict, critics required, a film once, short rows left out, a failed MDBList not shown', async () => {
+  // 3 first (IMDb 9.5), 1 kept at 72 (RT 60), 6 has no critics, 7 is under 70; the new-at-home row would repeat them
+  // all, so it's left out (under 5 cards); series: 16 has only RT (a series needs Metacritic)
+  assert.deepEqual((await bestHome('2026-12-28T10:00:00Z')).best, [
+    ['Best of 2026', [[3, 89], [2, 84], [4, 84], [5, 84], [1, 72]]],
+    ['Best new series', [[11, 84], [12, 84], [13, 84], [14, 84], [15, 84]]],
+  ]);
+  assert.deepEqual((await bestHome('2026-12-28T10:00:00Z', { mdbFails: true })).best, []); // Home still drawn, without them
+});
+
+test('best rows: last year in January and February; out at home; the new rows look back 60 days and a year', async () => {
+  assert.equal((await bestHome('2027-02-28T12:00:00Z')).best[0][0], 'Best of 2026');
+  assert.equal((await bestHome('2027-03-01T00:00:00Z')).best[0][0], 'Best of 2027');
+  const { asked } = await bestHome('2026-12-28T10:00:00Z');
+  assert.equal(asked.length, 6); // 3 rows × 2 pages
+  const [year, , fresh, , series] = asked.map((u) => u.searchParams);
+  assert.equal(year.get('primary_release_date.gte'), '2026-01-01');
+  assert.equal(year.get('with_release_type'), '4|5'); // digital or disc: something to play
+  assert.equal(fresh.get('release_date.gte'), '2026-10-29');
+  assert.equal(fresh.get('primary_release_date.gte'), '2025-12-28');
+  assert.equal(fresh.get('release_date.lte'), '2026-12-28');
+  assert.equal(series.get('first_air_date.gte'), '2025-12-28');
+});
