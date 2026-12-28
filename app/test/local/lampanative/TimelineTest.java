@@ -240,8 +240,8 @@ class TimelineTest {
     // DDD's answer says how it ended; a report while it plays doesn't.
     void testTimelineBodyEnd() throws Exception {
         Timeline.Playing p = new Timeline.Playing("1", "movie_155", 0, 0, 0);
-        assert new org.json.JSONObject(p.body(new long[] {7000, 7000, 100}, "completion")).getJSONArray("timelines")
-            .getJSONObject(0).getString("end").equals("completion");
+        assert new org.json.JSONObject(p.body(new long[] {7000, 7000, 100}, new Timeline.Ended("completion", null, null, null,
+            null, null))).getJSONArray("timelines").getJSONObject(0).getString("end").equals("completion");
         assert !p.body(new long[] {1, 2, 50}, null).contains("\"end\"");
     }
 
@@ -269,6 +269,20 @@ class TimelineTest {
     void testSecondPress() {
         assert Timeline.secondPress(10_000, 11_650) : "1.65 s after: dropped";
         assert !Timeline.secondPress(10_000, 12_000) && !Timeline.secondPress(0, 1_000) : "later, or never started: plays";
+    }
+
+    // What DDD played goes with its answer; a start that failed (no duration) sends how it ended and no point.
+    void testTimelineBodyPlayed() throws Exception {
+        Timeline.Playing p = new Timeline.Playing("1", "movie_155", 0, 0, 0);
+        org.json.JSONObject t = new org.json.JSONObject(p.body(new long[] {3000, 7000, 43}, new Timeline.Ended("user",
+            "Dub|ru|audio/ac3|6", "ru,uk", "off", 1.25f, null))).getJSONArray("timelines").getJSONObject(0);
+        assert t.getString("audio").equals("Dub|ru|audio/ac3|6") && t.getString("lang").equals("ru,uk") : t;
+        assert t.getString("sub").equals("off") && t.getDouble("speed") == 1.25 && !t.has("error") && !t.has("log") : t;
+        org.json.JSONObject failed = new org.json.JSONObject(p.body(null, new Timeline.Ended("error", null, "ru", null, null,
+            "ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED"))).getJSONArray("timelines").getJSONObject(0);
+        assert failed.getBoolean("log") && !failed.has("time") && !failed.has("duration") && !failed.has("percent") : failed;
+        assert failed.getString("end").equals("error") && failed.getString("error").startsWith("ERROR_CODE_PARSING") : failed;
+        assert failed.getString("card").equals("movie_155") && !failed.has("audio") && !failed.has("speed") : failed;
     }
 
     // POST /timeline: one point as the worker takes it (it stamps `updated` itself).

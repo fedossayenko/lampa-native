@@ -3657,7 +3657,8 @@ test('plays: Play logs the title, the release and its file; reports move it on; 
   const res = await worker.fetch(new Request(`https://w/play/${H}?file=1&name=Show.S01E02.mkv&tl=77&card=tv_5&title=Show&s=1&e=2`,
     { headers: stick }), e);
   assert.equal(res.status, 200);
-  const logged = () => e.DB.raw.prepare('SELECT * FROM play_log ORDER BY id').all().map(({ id, t, updated, ...r }) => r);
+  const logged = () => e.DB.raw.prepare('SELECT * FROM play_log ORDER BY id').all()
+    .map(({ id, t, updated, audio, lang, sub, speed, error, ...r }) => r); // what DDD played: its own test
   assert.deepEqual(logged(), [{ tl: '77', card: 'tv_5', title: 'Show', season: 1, episode: 2, hash: H,
     release: 'Show.S01.1080p.WEB-DL', file: 'Show.S01E02.mkv', start: 600, time: null, duration: null, percent: null, end_by: null }]);
   await postTimeline(e, [{ hash: '77', time: 900, duration: 3000, percent: 30, card: 'tv_5', season: 1, episode: 2 }]);
@@ -3723,6 +3724,43 @@ test('play: a release whose file is a disc\'s stream (a "BDRemux" that is a lone
   assert.match(await res.text(), /disc's stream: the TV can't play it/);
   const after = (await (await streams('movie/tt1', { ...playEnv, DB: e.DB })).json()).streams;
   assert.deepEqual(after.map((r) => [r[0], r[3][0]]), [[hash(1), '720p'], [H, 'Disc']], 'last, a Disc');
+});
+
+test('plays: a failed start (no duration) logs how it ended and no point; the track played, the languages asked, subtitles, speed', async () => {
+  torbox(ready);
+  const e = tlEnv();
+  await postTimeline(e, [{ hash: '31', time: 900, duration: 7000, percent: 13, card: 'movie_9' }]); // an earlier point
+  await worker.fetch(new Request(`https://w/play/${H}?file=1&tl=31&card=movie_9&title=Film`, { headers: stick }), e);
+  assert.equal((await postTimeline(e, [{ hash: '31', log: true, card: 'movie_9', end: 'error', lang: 'ru,uk',
+    error: 'ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED' }])).status, 204);
+  const rows = () => e.DB.raw.prepare('SELECT time, end_by, audio, lang, sub, speed, error FROM play_log ORDER BY id').all()
+    .map((r) => ({ ...r }));
+  assert.deepEqual(rows(), [{ time: null, end_by: 'error', audio: null, lang: 'ru,uk', sub: null, speed: null,
+    error: 'ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED' }]);
+  const { timelines } = await (await getTimeline(e)).json();
+  assert.equal(timelines['31'].time, 900, 'the resume point stays');
+  // Lampa can't post a log-only one (it has no play log), nor a point without numbers
+  assert.equal((await postTimeline(e, [{ hash: '31', log: true }], lampa)).status, 400);
+  // an answer with what DDD played
+  await worker.fetch(new Request(`https://w/play/${H}?file=1&tl=31&card=movie_9&title=Film`, { headers: stick }), e);
+  await postTimeline(e, [{ hash: '31', time: 3000, duration: 7000, percent: 43, card: 'movie_9', end: 'user',
+    audio: 'Dub|ru|audio/ac3|6', lang: 'ru,uk', sub: 'off', speed: 1.25 }]);
+  assert.deepEqual(rows()[1], { time: 3000, end_by: 'user', audio: 'Dub|ru|audio/ac3|6', lang: 'ru,uk', sub: 'off', speed: 1.25,
+    error: null });
+  await postTimeline(e, [{ hash: '31', time: 3010, duration: 7000, percent: 43, audio: 'x\ny', speed: 99, error: '<b>' }]);
+  assert.equal(rows()[1].audio, 'Dub|ru|audio/ac3|6', 'a bad value is dropped, not kept over a good one');
+  const { plays } = await (await worker.fetch(new Request('https://w/plays?n=1', { headers: stick }), e)).json();
+  assert.equal(plays[0].audio, 'Dub|ru|audio/ac3|6');
+});
+
+test('plays: DDD going on to the next episode ends the one before with "next", not "no answer"', async () => {
+  torbox({ ...ready, 'mylist?id': { success: true, data: { ...pack, name: 'Show.S01.1080p.WEB-DL' } } });
+  const e = tlEnv();
+  await worker.fetch(new Request(`https://w/play/${H}?file=0&tl=41&card=tv_5&title=Show&s=1&e=1`, { headers: stick }), e);
+  await postTimeline(e, [{ hash: '41', time: 2900, duration: 3000, percent: 96, card: 'tv_5', season: 1, episode: 1 }]);
+  await postTimeline(e, [{ hash: '42', time: 30, duration: 3000, percent: 1, card: 'tv_5', season: 1, episode: 2 }]);
+  assert.deepEqual(e.DB.raw.prepare('SELECT tl, end_by FROM play_log ORDER BY id').all().map((r) => [r.tl, r.end_by]),
+    [['41', 'next'], ['42', null]]);
 });
 
 // Your <year>: the timeline's points, the play log and CUB's history of the year, TMDB's genres and directors once.

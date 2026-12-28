@@ -335,6 +335,11 @@ final class Timeline {
 
     static final String AGAIN = "Can't get the link. Try again.";
 
+    /** How a playback ended, from DDD's answer, for the play log: its end_by ("completion", "user", "limit", "error";
+     *  null: none said), the audio track it played (its audio_track), the languages asked (audio_lang), the subtitles
+     *  (subtitle_track), a speed picked (null: its default), and its error's name (our DDD fork, with "error"). */
+    record Ended(String by, String audio, String lang, String sub, Float speed, String error) {}
+
     /** What DDD is playing and where it started (ms): kept across process death (DDD playing 4K may get us killed). */
     // playlist: DDD's episodes, this one first (empty: one file). DDD answers with the address it stopped on.
     record Playing(String key, String card, int season, int episode, long startMs, List<Episode> playlist) {
@@ -415,12 +420,21 @@ final class Timeline {
         }
 
         // POST /timeline: where DDD stopped ({time, duration, percent} from saved()); the worker stamps the time.
-        // end: DDD's end_by with its answer ("completion", "user"; null: a report while it plays), for the play log
-        String body(long[] t, String end) {
+        // end: how it ended, with its answer (null: a report while it plays), for the play log. t null: no point to save
+        // (it never started: no duration), only how it ended ("log": the worker saves no resume point of it)
+        String body(long[] t, Ended end) {
             try {
-                JSONObject p = new JSONObject().put("hash", key).put("time", t[0]).put("duration", t[1])
-                    .put("percent", t[2]).put("card", card).put("season", season).put("episode", episode);
-                if (end != null) p.put("end", end);
+                JSONObject p = new JSONObject().put("hash", key).put("card", card).put("season", season).put("episode", episode);
+                if (t != null) p.put("time", t[0]).put("duration", t[1]).put("percent", t[2]);
+                else p.put("log", true);
+                if (end != null) {
+                    p.put("end", end.by());
+                    for (String[] kv : new String[][] {{"audio", end.audio()}, {"lang", end.lang()}, {"sub", end.sub()},
+                        {"error", end.error()}}) {
+                        if (kv[1] != null && !kv[1].isEmpty()) p.put(kv[0], kv[1]);
+                    }
+                    if (end.speed() != null) p.put("speed", (double) end.speed());
+                }
                 return new JSONObject().put("timelines", new JSONArray().put(p)).toString();
             } catch (JSONException e) {
                 throw new AssertionError(e); // numbers and strings only

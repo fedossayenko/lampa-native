@@ -616,6 +616,34 @@ shaping; custom-drawn rows would only save Java heap, which is 3–6 MB (log row
     35 subrequests at most, 27 of the cron's 32 Worker invocations; again every two weeks); rated by every US certification a title has, dubs as `/streams` would list them (zamunda.life cached or
     seeded; the addon's 🇷🇺 seeded). "PG or 12" on the board is the US rating up to PG only: TMDB's other countries aren't asked.
 
+14. **Plays that fail, after the research of 2026-12-28** (docs of the research repo, items 1, 4, 7, 8), built 2026-12-28, not
+    yet on a stick; needs `worker/setup.sh` (play_log's new columns, the `discs` table) and the DDD fork's play-error build.
+    - **The play log says how a play ended and what it played.** DDD's answer had only completion/limit/user, even after
+      its own error, and with no duration `Playing.saved()` returned null and nothing was posted: a failed start looked
+      like a quick Back ("0/0m null", The Duchess 12-23). The fork now answers `end_by` "error" with `error_code` and
+      `error_name` (`player.playerError` at close). The app posts every answer: with no point to save, a log-only entry
+      (`{hash, log: true, end…}`: no resume point, a 0 would win as the newest), and with each answer the audio track DDD
+      played, the `audio_lang` asked (kept in the "playing" file), the subtitles, the speed. Worker: play_log's `audio`,
+      `lang`, `sub`, `speed`, `error` (setup.sh's ALTERs), in `GET /plays`; a playlist's next episode ends the play before
+      it with `end_by` "next", so null means no answer came.
+    - **Files the stick won't play.** A file name ending .m2ts/.mts (Blu-ray's BDAV, which Media3 doesn't read: DDD's own
+      comment), .vob or .iso is a Disc; not .ts (plain MPEG-TS plays). The Duchess's "BDRemux 1080p" has no file name in
+      Torrentio's answer (checked 12-28), so the name can't tell: `/play` sees TorBox's `00001.m2ts`, answers 422 "a disc's
+      stream: pick another" at once (four tries before) and keeps the hash (`discs`, audio.sql): its rows are a Disc from
+      then on. A release naming a stereo layout (OU, HOU, SBS, HSBS, halfOU, Over-Under, стереопара, 3D-Video) gets a
+      "3D" badge, last and never picked (`Sources.plays`, the worker's `unplayable` for Kids); "3D" alone doesn't count
+      ("Step Up 3D", "Кот Гром … в 3Д"'s 2D release). The House of Magic's two 3D releases (OverUnder, halfOU) are 3D.
+    - **Resume near the end.** Shang-Chi 12-27: Back at 7310 of 7941 s (92 %), then Play started it over (≥ 90 % is Watched,
+      as Lampa) and it was scrubbed to the end. A film played to 90 % or more within two days, with a minute or more left
+      after its point (`Timeline.nearEnd`; the point's `updated` is now kept), shows Continue as "Resume at 2:01:50" (its
+      last source, from that point; `&from=` keeps the play log's start right) and Watch beside it as "Start over".
+      A film DDD played to its very end has nothing after its point and isn't offered.
+    - **A second OK right after DDD starts is dropped** (`Timeline.secondPress`, 2 s). The Grinch 12-26: two Play rows
+      1.7 s apart, DDD's reports all on the second: `m.asking` ends with the link, and until DDD's window covers ours a
+      second press asks for another link (and a second row, which took the first one's reports). Loki S1E1 12-25 was not
+      one (5.7 s after an answer).
+    - Not done: stall reporting (item 5) needs counting in DDD's buffering, not a small change.
+
 ## Needs from you
 
 - A TMDB key (free account at themoviedb.org): copy the "API Read Access Token" (the "API Key" also works),

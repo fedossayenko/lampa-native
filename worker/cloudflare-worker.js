@@ -2628,16 +2628,21 @@ async function timeline(request, env) {
     return new Response(JSON.stringify({ timelines }), { headers: json });
   }
   const list = (await request.json().catch(() => ({}))).timelines;
-  const ok = (t) => /^\d{1,10}$/.test(String(t?.hash)) && ['time', 'duration', 'percent'].every((k) => Number.isFinite(t[k]))
-    && (t.updated === undefined || Number.isFinite(t.updated));
+  const stick = isStick(request, env);
+  // the stick's {hash, log: true, end…}: a play that never had a point (DDD failed to start it, no duration): how it
+  // ended goes into the play log, and no resume point is saved (a 0 would win as the newest)
+  const logOnly = (t) => stick && t?.log === true;
+  const ok = (t) => /^\d{1,10}$/.test(String(t?.hash)) && (logOnly(t)
+    || ['time', 'duration', 'percent'].every((k) => Number.isFinite(t[k])) && (t.updated === undefined || Number.isFinite(t.updated)));
   if (!Array.isArray(list) || list.length > 2000 || !list.every(ok)) return corsError(request, 'Bad timeline.', 400);
   const now = Date.now();
   const int = (v) => (Number.isInteger(v) && v > 0 ? v : null);
-  const rows = list.map((t) => ({
+  const point = (t) => ({
     hash: String(t.hash), time: Math.round(t.time), duration: Math.round(t.duration), percent: Math.round(t.percent),
     updated: Math.round(t.updated ?? now), card: /^(movie|tv)_\d+$/.test(t.card) ? t.card : null,
     season: int(t.season), episode: int(t.episode),
-  }));
+  });
+  const rows = list.filter((t) => !logOnly(t)).map(point);
   // One query for any number of points (D1's free plan allows 50 queries per request): the rows as one JSON.
   await env.DB.prepare(`INSERT INTO timeline (hash, time, duration, percent, updated, card, season, episode)
     SELECT value->>'hash', value->>'time', value->>'duration', value->>'percent', value->>'updated', value->>'card',
@@ -2647,25 +2652,49 @@ async function timeline(request, env) {
       episode = COALESCE(excluded.episode, episode)
     WHERE excluded.updated > timeline.updated`).bind(JSON.stringify(rows)).run();
   // The stick's reports move its plays on (the play log): Lampa's points are only resume points
-  if (isStick(request, env)) {
-    const end = (t) => (/^[a-z_]{1,16}$/.test(t.end || '') ? t.end : null);
-    for (const [i, r] of rows.slice(0, PLAY_LOG_POINTS).entries()) await logReport(env, r, end(list[i]), now).catch(() => {});
+  if (stick) {
+    for (const t of list.slice(0, PLAY_LOG_POINTS)) {
+      await logReport(env, logOnly(t) ? { hash: String(t.hash) } : point(t), playEnd(t), now).catch(() => {});
+    }
   }
   return new Response(null, { status: 204, headers: corsHeaders(request) });
 }
 
+// How a play ended, from the stick's answer (null each: not said): DDD's end_by ("completion", "user", "limit", "error"),
+// the audio track it played (DDD's audio_track: "Dub|ru|audio/ac3|6"), the languages asked (audio_lang "ru,uk"), the
+// subtitles (subtitle_track, "off"), the speed, and DDD's error (its PlaybackException's code name).
+const playEnd = (t) => {
+  const text = (v, max) => (typeof v === 'string' && v && v.length <= max && !/[\u0000-\u001f]/.test(v) ? v : null);
+  return [/^[a-z_]{1,16}$/.test(t.end || '') ? t.end : null, text(t.audio, 200), /^[a-z,-]{1,40}$/.test(t.lang || '') ? t.lang : null,
+    text(t.sub, 200), Number.isFinite(t.speed) && t.speed > 0 && t.speed <= 16 ? t.speed : null,
+    /^[A-Za-z0-9_ ]{1,80}$/.test(t.error || '') ? t.error : null];
+};
+const PLAY_END = 'end_by = COALESCE(?, end_by), audio = COALESCE(?, audio), lang = COALESCE(?, lang), sub = COALESCE(?, sub), '
+  + 'speed = COALESCE(?, speed), error = COALESCE(?, error)';
+
 // A report of DDD's (a point of the stick's) on the play it belongs to: the newest row of that key started within
 // PLAY_LOG_WINDOW. None and a card: a playlist's next episode (DDD went on by itself), a row of its own with the
-// release of the card's newest play (Play only started the first). end: DDD's end_by, its answer when it closed.
+// release of the card's newest play (Play only started the first), and that play's end_by "next" (it had no answer:
+// DDD went on, not "none came"). end: playEnd's, with its answer when it closed. r without a time: no point (log only).
 const PLAY_LOG_WINDOW = 12 * 3600e3;
 const PLAY_LOG_POINTS = 5; // the stick sends one a report
 async function logReport(env, r, end, now) {
   const since = now - PLAY_LOG_WINDOW;
+  const newest = 'id = (SELECT id FROM play_log WHERE tl = ? AND t > ? ORDER BY t DESC LIMIT 1)';
+  if (r.time === undefined) {
+    await env.DB.prepare(`UPDATE play_log SET ${PLAY_END} WHERE ${newest}`).bind(...end, r.hash, since).run();
+    return;
+  }
   const update = () => env.DB.prepare(`UPDATE play_log SET time = ?, duration = ?, percent = ?, updated = ?,
-      card = COALESCE(card, ?), season = COALESCE(season, ?), episode = COALESCE(episode, ?), end_by = COALESCE(?, end_by)
-    WHERE id = (SELECT id FROM play_log WHERE tl = ? AND t > ? ORDER BY t DESC LIMIT 1)`)
-    .bind(r.time, r.duration, r.percent, r.updated, r.card, r.season, r.episode, end, r.hash, since).run();
+      card = COALESCE(card, ?), season = COALESCE(season, ?), episode = COALESCE(episode, ?), ${PLAY_END}
+    WHERE ${newest}`)
+    .bind(r.time, r.duration, r.percent, r.updated, r.card, r.season, r.episode, ...end, r.hash, since).run();
   if ((await update()).meta?.changes !== 0 || !r.card) return; // a report a play: one statement
+  if (r.season) {
+    await env.DB.prepare(`UPDATE play_log SET end_by = 'next'
+      WHERE id = (SELECT id FROM play_log WHERE card = ? AND t > ? ORDER BY t DESC LIMIT 1) AND end_by IS NULL`)
+      .bind(r.card, since).run();
+  }
   await env.DB.prepare(`INSERT INTO play_log (t, tl, card, title, season, episode, hash, release, start)
     SELECT ?, ?, card, title, ?, ?, hash, release, 0 FROM play_log WHERE card = ? AND t > ? ORDER BY t DESC LIMIT 1`)
     .bind(now, r.hash, r.season, r.episode, r.card, since).run();
@@ -2673,7 +2702,7 @@ async function logReport(env, r, end, now) {
 }
 
 // GET /plays?n=50 (the stick's token) -> {plays: [{t, tl, card, title, season, episode, hash, release, file, start, time,
-// duration, percent, updated, end_by}, ...]}: the play log, newest first (n: 1-500), for reading why plays stop early.
+// duration, percent, updated, end_by, audio, lang, sub, speed, error}, ...]}: the play log, newest first (n: 1-500), for reading why plays stop early.
 // Not the app's (its fields may be null).
 async function playsPage(request, env) {
   if (!isStick(request, env)) return corsError(request, 'Forbidden.', 403);

@@ -223,7 +223,7 @@ final class Playback extends Main.Part {
 
         m.playing = p;
         SharedPreferences.Editor now = m.getSharedPreferences("playing", Context.MODE_PRIVATE).edit().clear()
-            .putString("now", p.toJson()).putString("url", url);
+            .putString("now", p.toJson()).putString("url", url).putString("lang", audio); // lang: for the play log
         if (m.kids) m.kidsScreen.counting(now, url, p.startMs());
         now.apply();
         startedAt = SystemClock.uptimeMillis();
@@ -259,13 +259,15 @@ final class Playback extends Main.Part {
         // Its answer carries the final position: the reports of Progress end with the playback (else its address
         // would stay good for any later broadcast that knew it)
         if (request == PLAY && m.kids) m.kidsScreen.ended(data);
-        if (request == PLAY) m.getSharedPreferences("playing", Context.MODE_PRIVATE).edit().clear().apply();
+        SharedPreferences playing = m.getSharedPreferences("playing", Context.MODE_PRIVATE);
+        String lang = playing.getString("lang", null); // the audio_lang it was started with
+        if (request == PLAY) playing.edit().clear().apply();
         if (request != PLAY || started == null) return;
-        if (result == Activity.RESULT_OK && data != null) answered(started, data);
+        if (result == Activity.RESULT_OK && data != null) answered(started, data, lang);
         if (m.kids) m.kidsScreen.afterPlay(started.card());
     }
 
-    private void answered(Timeline.Playing started, Intent data) {
+    private void answered(Timeline.Playing started, Intent data, String lang) {
         String at = data.getData() == null ? null : data.getData().toString();
         Timeline.Playing p = started.at(at);
         for (Timeline.Episode e : started.before(at)) {
@@ -288,11 +290,19 @@ final class Playback extends Main.Part {
         if (data.hasExtra("speed")) tracks.putFloat(p.card() + " speed", data.getFloatExtra("speed", 1f));
         else tracks.remove(p.card() + " speed");
         tracks.apply();
+        // How it ended and what it played, for the play log. error_name, error_code: our DDD fork's, with end_by "error"
+        String error = data.getStringExtra("error_name");
+        if (error == null && data.hasExtra("error_code")) error = String.valueOf(data.getIntExtra("error_code", 0));
+        Timeline.Ended ended = new Timeline.Ended(data.getStringExtra("end_by"), audio, lang, sub,
+            data.hasExtra("speed") ? data.getFloatExtra("speed", 1f) : null, error);
         // DDD puts Kotlin Longs (checked: 4030 s of The Dark Knight came back)
         long[] t = p.saved(data.getLongExtra("position", 0), data.getLongExtra("duration", 0),
             "completion".equals(data.getStringExtra("end_by")));
-        if (t == null) return;
-        m.marks.put(p.key(), new Timeline.Point((int) t[0], (int) t[1], (int) t[2]));
+        if (t == null) { // nothing to resume from (it never started: no duration; or back in its first seconds)
+            if (!m.kids) send(p.body(null, ended)); // still how it ended: a failed start was a "0/0m null" row
+            return;
+        }
+        m.marks.put(p.key(), new Timeline.Point((int) t[0], (int) t[1], (int) t[2], System.currentTimeMillis()));
         m.played.add(p.key());
         m.filmPage.remark(); // the episode's row under the sources
         if (m.kids) { // stays on the TV: no grade asked, nothing sent
@@ -303,7 +313,11 @@ final class Playback extends Main.Part {
             m.filmPage.askGradeFor = p.card();
             m.filmPage.askGrade();
         }
-        String json = p.body(t, data.getStringExtra("end_by"));
+        send(p.body(t, ended));
+    }
+
+    // The answer to the worker's /timeline (the point, how it ended).
+    private void send(String json) {
         m.load(null, "timeline", () -> m.ask("/timeline", json.getBytes(StandardCharsets.UTF_8)).code(), code -> {
             if (code != 204) Log.w(Main.TAG, "timeline: HTTP " + code);
             m.loadMine(); // the film just played, in Continue browsing
