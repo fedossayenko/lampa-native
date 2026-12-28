@@ -167,6 +167,14 @@ class FilmTest {
             .endsWith("/recap/1396/2/8?lang=Old+Norse");
     }
 
+    // No recap: the worker's 503 (the day's model allowance used up) says so; any other failure points below.
+    void testNoRecap() {
+        assert Film.noRecap(new Net.Status(503)).equals("Recaps are used up for today, back tomorrow.");
+        assert Film.noRecap(new Net.Status(502)).equals("No recap this time: the episodes below.");
+        assert Film.noRecap(new java.io.IOException("offline")).equals("No recap this time: the episodes below.");
+        assert Film.noRecap(null).equals("No recap this time: the episodes below.");
+    }
+
     // A date in a shape we can't read says nothing, as none does.
     void testAirsOfAnotherShape() {
         java.time.LocalDate today = java.time.LocalDate.of(2026, 11, 2);

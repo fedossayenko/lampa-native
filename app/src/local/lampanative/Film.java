@@ -133,6 +133,13 @@ record Film(String name, String original, String line, String overview, List<Sco
             + java.net.URLEncoder.encode(language, "UTF-8");
     }
 
+    // What the recap's place says when none came: the worker's 503 is Workers AI's daily allowance used up (back at
+    // 00:00 UTC); anything else (a refusal, no answer, offline) leaves the episodes' summaries below it.
+    static String noRecap(Exception e) {
+        return e instanceof Net.Status s && s.code == 503 ? "Recaps are used up for today, back tomorrow."
+            : "No recap this time: the episodes below.";
+    }
+
     static List<Episode> season(String json) throws JSONException {
         JSONArray a = new JSONObject(json).getJSONArray("episodes");
         List<Episode> out = new ArrayList<>();

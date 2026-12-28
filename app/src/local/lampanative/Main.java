@@ -1454,14 +1454,16 @@ public class Main extends Activity {
         });
         if (asking) thread("story", () -> {
             String text = null;
+            Exception failed = null;
             String language = Settings.language(lang); // ICU's data loads here, not on the UI thread
             try { // ~5-60 s the first time (a reasoning model, and the translation); 140 s at most on the worker
                 text = new JSONObject(new String(read(Film.recapUrl(c, upto[0], upto[1], language), null,
                     150000), StandardCharsets.UTF_8)).getString("text");
             } catch (IOException | JSONException e) {
                 Log.w(TAG, "story so far: no recap", e);
+                failed = e;
             } finally {
-                String shown = text != null ? text : "No recap this time: the episodes below.";
+                String shown = text != null ? text : Film.noRecap(failed);
                 ui.post(() -> recapping.remove(key).setText(shown));
             }
         });

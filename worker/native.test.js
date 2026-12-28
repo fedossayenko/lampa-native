@@ -5133,10 +5133,6 @@ ${Object.entries(params).map(([k, v]) => ` |${k} = ${v}`).join('\n')}
   assert.equal(e.DB.raw.prepare('SELECT COUNT(*) AS n FROM recaps').get().n, 1, 'every read came: kept');
 });
 
-// None kept that may be wrong: a refusal or an answer cut off (finish_reason length) is none; a MediaWiki or Wikidata
-// {"error"} at HTTP 200 is a failed read (sent, not kept); no recap when the season watched has no summary yet, and one
-// written without the last episode's summary not kept; Wikipedia's summary only where its title and numbering agree
-// with TMDB's; a kept recap expires after 30 days.
 // Workers AI's daily free allowance used up (seen live 2026-12-28 on Loki S2 E3, tv 84958: a day of tests spent the 10,000
 // neurons, and every recap not kept answered "No recap." 502 in a second): 503 with Retry-After until 00:00 UTC, one call
 // only (not asked again for names), nothing kept; a kept English one still costs nothing, its translation 503 too.
@@ -5154,27 +5150,35 @@ test('recap: the model\'s daily allowance used up: 503 until midnight UTC, no se
   const e = { ...env, DB: d1(), AI: { calls: 0, async run() { this.calls++; return says(); } } };
   const get = (q = '') => worker.fetch(new Request(`https://w/recap/84958/2/3${q}`, { headers: tv }), e);
   const kept = () => e.DB.raw.prepare('SELECT COUNT(*) AS n FROM recaps').get().n;
-  const res = await get('?lang=English');
-  assert.equal(res.status, 503);
-  assert.equal(await res.text(), 'Recaps are used up for today.');
-  const wait = Number(res.headers.get('Retry-After'));
-  assert.equal(wait, Math.ceil((86400000 - (Date.now() % 86400000)) / 1000), 'until 00:00 UTC');
-  assert.equal(e.AI.calls, 1, 'not asked again');
-  assert.equal(kept(), 0);
-  // the English one written (allowance left), then spent: its translation says so too, the English one still served
-  says = () => ({ choices: [{ message: { content: tale('Loki and Mobius go on.') }, finish_reason: 'stop' }] });
-  assert.equal((await get()).status, 200);
-  says = spent;
-  e.AI.calls = 0;
-  assert.equal((await get('?lang=Russian')).status, 503);
-  assert.equal(e.AI.calls, 1);
-  assert.equal((await get()).status, 200);
-  assert.equal(kept(), 1);
-  // any other model error is still "No recap." (502)
-  says = () => { throw new Error('AiError: 3040: Capacity temporarily exceeded'); };
-  assert.equal((await get('?lang=German')).status, 502);
+  mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 28, 17, 43, 20) }); // 6 h 16 min 40 s before 00:00 UTC
+  try {
+    const res = await get('?lang=English');
+    assert.equal(res.status, 503);
+    assert.equal(await res.text(), 'Recaps are used up for today.');
+    assert.equal(Number(res.headers.get('Retry-After')), 22600, 'until 00:00 UTC');
+    assert.equal(e.AI.calls, 1, 'not asked again');
+    assert.equal(kept(), 0);
+    // the English one written (allowance left), then spent: its translation says so too, the English one still served
+    says = () => ({ choices: [{ message: { content: tale('Loki and Mobius go on.') }, finish_reason: 'stop' }] });
+    assert.equal((await get()).status, 200);
+    says = spent;
+    e.AI.calls = 0;
+    assert.equal((await get('?lang=Russian')).status, 503);
+    assert.equal(e.AI.calls, 1);
+    assert.equal((await get()).status, 200);
+    assert.equal(kept(), 1);
+    // any other model error is still "No recap." (502)
+    says = () => { throw new Error('AiError: 3040: Capacity temporarily exceeded (request 4006, 4006 tokens)'); };
+    assert.equal((await get('?lang=German')).status, 502);
+  } finally {
+    mock.timers.reset();
+  }
 });
 
+// None kept that may be wrong: a refusal or an answer cut off (finish_reason length) is none; a MediaWiki or Wikidata
+// {"error"} at HTTP 200 is a failed read (sent, not kept); no recap when the season watched has no summary yet, and one
+// written without the last episode's summary not kept; Wikipedia's summary only where its title and numbering agree
+// with TMDB's; a kept recap expires after 30 days.
 test('recap: refusals, cut-off answers, API errors, missing summaries, shifted numbers, expiry', async () => {
   let tmdbEps, page, wikiError, wikidataError;
   globalThis.fetch = async (url) => {

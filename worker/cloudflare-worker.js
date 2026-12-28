@@ -637,9 +637,11 @@ async function serviceRows(env, ctx, iso) {
 // What p gives within ms, else fallback (p goes on: its caller keeps it with waitUntil).
 async function upTo(p, ms, fallback) {
   let timer;
-  const got = await Promise.race([p, new Promise((ok) => { timer = setTimeout(() => ok(fallback), ms); })]);
-  clearTimeout(timer);
-  return got;
+  try { // cleared when p rejects too: an armed timer would keep the isolate (and node --test) waiting ms
+    return await Promise.race([p, new Promise((ok) => { timer = setTimeout(() => ok(fallback), ms); })]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function home(request, env, ctx) {
@@ -1128,7 +1130,7 @@ const recapTranslate = (lang) => `Translate this TV series recap into ${lang}. K
 
 async function recap(request, env, id, season, episode) {
   if (!isStick(request, env)) return corsError(request, 'Forbidden.', 403);
-  if (!env.DB || !env.AI) return corsError(request, 'No database or model.', 503);
+  if (!env.DB || !env.AI) return corsError(request, 'No database or model.', 500); // 503: the allowance used up
   const lang = new URL(request.url).searchParams.get('lang') || 'English';
   if (!/^\p{L}[\p{L} -]{1,29}$/u.test(lang)) return corsError(request, 'Bad language.', 400); // "Norwegian Bokmål"
   const answer = (text) => voiceAnswer(request, { text });
@@ -3802,7 +3804,7 @@ async function readsRun(env, messages, maxTokens, ms, { model = READS, ...more }
   let error = '';
   const o = await upTo(env.AI.run(model, { messages, max_tokens: maxTokens, ...more }), ms, null)
     .catch((e) => ((error = String(e)), console.log('model', error), null));
-  return { o, said: o?.response ?? o?.choices?.[0]?.message?.content ?? '', spent: /\b4006\b/.test(error) };
+  return { o, said: o?.response ?? o?.choices?.[0]?.message?.content ?? '', spent: /\b4006: /.test(error) };
 }
 
 // The time each model may take: the night's curator has minutes; a Tonight theme has the stick's 30 s for the CUB check,
