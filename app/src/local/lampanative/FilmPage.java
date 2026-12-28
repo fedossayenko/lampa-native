@@ -654,7 +654,7 @@ final class FilmPage extends Main.Part {
             if (hides && (to == null || end)) watch.setVisibility(View.VISIBLE);
             if (to == null) return;
             String left = series ? null : Timeline.posterLeft(m.cub.left().get(Timeline.card(c)));
-            b.setText(series ? "▶  Continue S" + to[0] + " E" + to[1] : end ? "▶  Resume at " + Timeline.clock((int) (endMs / 1000))
+            b.setText(series ? "▶  Continue S" + to[0] + " E" + to[1] : end ? "▶  Resume at " + Ask.clock(endMs)
                 : left == null ? "▶  Continue" : "▶  Continue · " + left);
             if (!was && watch.hasFocus()) b.requestFocus(); // shown now: the one to press
             if (hides && !end) watch.setVisibility(View.GONE);

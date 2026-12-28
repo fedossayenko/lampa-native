@@ -193,13 +193,6 @@ final class Timeline {
             && p.duration() - p.time() >= 60;
     }
 
-    // Where Resume starts: "2:01:50", "45:10" (seconds in).
-    static String clock(int seconds) {
-        int h = seconds / 3600, m = seconds / 60 % 60, s = seconds % 60;
-        return h > 0 ? String.format(java.util.Locale.ROOT, "%d:%02d:%02d", h, m, s)
-            : String.format(java.util.Locale.ROOT, "%d:%02d", m, s);
-    }
-
     // A second OK on the page within this long after DDD was started is the same press again: DDD's window takes a moment
     // to cover ours, and the second press asked for a second link (The Grinch 2026-12-26: two Play rows 1.7 s apart,
     // DDD's reports all on the second). Dropped.

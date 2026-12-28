@@ -632,7 +632,8 @@ shaping; custom-drawn rows would only save Java heap, which is 3–6 MB (log row
       comment), .vob or .iso is a Disc; not .ts (plain MPEG-TS plays). The Duchess's "BDRemux 1080p" has no file name in
       Torrentio's answer (checked 12-28), so the name can't tell: `/play` sees TorBox's `00001.m2ts`, answers 422 "a disc's
       stream: pick another" at once (four tries before) and keeps the hash (`discs`, audio.sql): its rows are a Disc from
-      then on, and the page's ▶ Play drops that pick (`Playback.discs`, `Sources.unlessRefused`). A release naming a
+      then on (only when nothing else in the torrent plays: a pack's .mkv titles keep their rows, Review 2), and the page's ▶ Play
+      drops that pick (`Playback.discs`, `Sources.unlessRefused`). A release naming a
       stereo layout gets a "3D" badge, last and never picked (`Sources.plays`, the worker's `unplayable` for Kids):
       HSBS, HOU, Half-SBS, halfOU, BD3D, стереопара, 3D-Video alone; the ambiguous SBS, OU, side by side, over under only
       with a 3D/3Д within 40 characters (Review 1: "Side by Side" 2012, Korea's SBS, "TOUT OU RIEN"). "3D" alone doesn't
@@ -641,7 +642,8 @@ shaping; custom-drawn rows would only save Java heap, which is 3–6 MB (log row
       as Lampa) and it was scrubbed to the end. A film played to 90 % or more within two days, with a minute or more left
       after its point (`Timeline.nearEnd`; the point's `updated` is now kept), shows Continue as "Resume at 2:01:50" (its
       last source, from that point; `&from=` keeps the play log's start right) and Watch beside it as "Start over".
-      A film DDD played to its very end has nothing after its point and isn't offered.
+      A film DDD played to its very end has nothing after its point and isn't offered. Kids mode too (Review 2: a child
+      after the credits): its points keep `updated` ("600 5400 11 <ms>"), and Resume starts there (`Kids.startMs`).
     - **A second OK right after DDD starts is dropped** (`Timeline.secondPress`, 2 s). The Grinch 12-26: two Play rows
       1.7 s apart, DDD's reports all on the second: `m.asking` ends with the link, and until DDD's window covers ours a
       second press asks for another link (and a second row, which took the first one's reports). Loki S1E1 12-25 was not

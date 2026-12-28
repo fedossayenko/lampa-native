@@ -211,7 +211,8 @@ final class KidsScreen extends Main.Part {
 
     // Where an episode or a film is ({time, duration, percent}): its point and its Continue tile.
     static void save(Context c, Timeline.Playing p, long[] t) {
-        points(c).edit().putString(p.key(), Kids.save(new Timeline.Point((int) t[0], (int) t[1], (int) t[2]))).apply();
+        points(c).edit().putString(p.key(), Kids.save(new Timeline.Point((int) t[0], (int) t[1], (int) t[2],
+            System.currentTimeMillis()))).apply();
         prefs(c).edit().putString("entries", Kids.save(Kids.at(Kids.entries(prefs(c).getString("entries", "")), p.card(),
             p.season(), p.episode(), t))).apply();
     }

@@ -124,7 +124,7 @@ final class Playback extends Main.Part {
                         List<Timeline.Episode> playlist = l.playlist();
                         if (m.kids) {
                             Timeline.Point at = m.kidsScreen.point(key);
-                            startMs = Timeline.startMs(at.time(), at.percent());
+                            startMs = Kids.startMs(fromMs, at); // Resume at … near the end: its point
                             playlist = Kids.keyed(playlist, f);
                             m.kidsScreen.started(f, c, season, episode);
                         }

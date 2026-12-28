@@ -283,15 +283,23 @@ final class Kids {
 
     static final String CONTINUE = "Continue";
 
-    // Points (Timeline.Point) as the prefs keep them: "600 5400 11"
+    // Where DDD starts a Kids play (ms): Resume at …'s point (fromMs, near the end: Timeline.nearEnd), else the point kept
+    // here as Timeline.startMs reads it (from 0 once at 90 %).
+    static long startMs(long fromMs, Timeline.Point at) {
+        return fromMs >= 0 ? fromMs : Timeline.startMs(at.time(), at.percent());
+    }
+
+    // Points (Timeline.Point) as the prefs keep them: "600 5400 11 1798140920322", the last when it was saved (ms: Resume
+    // at … near the end, Timeline.nearEnd); one kept before it has three ("600 5400 11": not known)
     static String save(Timeline.Point p) {
-        return p.time() + " " + p.duration() + " " + p.percent();
+        return p.time() + " " + p.duration() + " " + p.percent() + " " + p.updated();
     }
 
     static Timeline.Point point(String s) {
         try {
             String[] a = s.split(" ");
-            return new Timeline.Point(Integer.parseInt(a[0]), Integer.parseInt(a[1]), Integer.parseInt(a[2]));
+            return new Timeline.Point(Integer.parseInt(a[0]), Integer.parseInt(a[1]), Integer.parseInt(a[2]),
+                a.length > 3 ? Long.parseLong(a[3]) : 0);
         } catch (RuntimeException e) {
             return null;
         }

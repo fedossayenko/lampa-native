@@ -262,7 +262,7 @@ class TimelineTest {
         assert java.util.Arrays.equals(Timeline.continueTo(false, f, mark, last, now), new int[] {0, 0});
         assert Timeline.continueTo(false, f, mark, last, now + 3 * 24 * hour) == null : "later: Watched, no Continue";
         assert Timeline.continueTo(false, f, mark, null, now) == null : "no source kept: Watch";
-        assert Timeline.clock(7310).equals("2:01:50") && Timeline.clock(2710).equals("45:10") && Timeline.clock(5).equals("0:05");
+        assert Ask.clock(7_310_000).equals("2:01:50") && Ask.clock(2_710_000).equals("45:10") : "Resume at …'s time";
     }
 
     // A second OK right after DDD was started is the same press (The Grinch: two Play rows 1.7 s apart).

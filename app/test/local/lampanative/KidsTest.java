@@ -127,6 +127,17 @@ class KidsTest {
         assert Kids.point(Kids.save(p)).equals(p) && Kids.point("x") == null && Kids.point("1 2") == null;
     }
 
+    // A child's film left near its end offers Resume at … as the grown-ups' does: the point keeps when it was saved, and
+    // Resume starts there (the point alone starts it over at 90 %).
+    void testResumeNearTheEnd() {
+        long now = 1_798_200_000_000L;
+        Timeline.Point left = Kids.point(Kids.save(new Timeline.Point(4810, 5108, 94, now - 60_000)));
+        assert left.updated() == now - 60_000 && Timeline.nearEnd(left, now) : left;
+        assert Kids.point("4810 5108 94").updated() == 0 : "kept before: not known, not offered";
+        assert Kids.startMs(4_810_000, left) == 4_810_000 && Kids.startMs(-1, left) == 0 : "Resume at …, Start over";
+        assert Kids.startMs(-1, new Timeline.Point(600, 5108, 11)) == 600_000;
+    }
+
     // Only a clear yes opens a title.
     void testRefusal() {
         assert Kids.refusal(200, "{\"ok\": true}", "Em") == null;
