@@ -662,6 +662,16 @@ shaping; custom-drawn rows would only save Java heap, which is 3–6 MB (log row
     - Tests: worker/native.test.js (the split, drops, digital, genre cap, kids Home row, curator rows and checks, Anthropic
       and its fallback, Tonight's pool), app VoiceTest (the theme in /voice/find's body). Deploy needs `./setup.sh` (the
       ALTER for `recs.kids`, tables `digital` and `curated`).
+    - **Review 1** (tools/review.sh, 2026-12-28): Home's rows are kept, checked (4+) and claimed in one pass, so a row
+      never shrinks under 4 after the check, and the cron gives a film shared by two "Because you loved" lists to the first;
+      a play with no report (percent null: a failed start, a lost report) is no stop; a curated row named as one of Home's
+      own, as "Because you loved …" or twice is refused (the prompt's example title that matched those rows is gone, and
+      a refused row lets the next one in); a theme's models have 8 s each (Anthropic aborted, Workers AI given up) and
+      one past 14 s answers "not understood" instead of a second model call, inside the stick's 30 s; the curator's
+      models 25/30 s. Efficiency: the release dates are asked only for films For you would take (200+ votes, 6.5+), each
+      list is parsed once a run, the dates are compared as strings made once a run, the pool's keys are a Set; shared
+      `readsRun` (Workers AI) and `kidsKeys`. Rows: kept at 3 + 3 + 1 of 12 (84 cards at most, fewer after each card
+      once): a card is a few views, posters load near the screen only; to measure with `tools/measure.sh`.
 
 ## Needs from you
 
