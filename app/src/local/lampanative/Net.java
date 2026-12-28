@@ -104,7 +104,12 @@ final class Net {
 
     // cacheControl: the request's Cache-Control ("no-cache": past the disk cache, whose copy the answer replaces), null none.
     static byte[] read(String url, String cacheControl) throws IOException {
-        HttpURLConnection c = open(url, 20000);
+        return read(url, cacheControl, 20000);
+    }
+
+    // readTimeout: ms (Story so far's recap is written while the stick waits)
+    static byte[] read(String url, String cacheControl, int readTimeout) throws IOException {
+        HttpURLConnection c = open(url, readTimeout);
         if (cacheControl != null) c.setRequestProperty("Cache-Control", cacheControl);
         try {
             int code = c.getResponseCode();

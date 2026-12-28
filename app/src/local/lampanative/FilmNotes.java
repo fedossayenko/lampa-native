@@ -21,7 +21,7 @@ import org.json.JSONException;
 /**
  * Claude's notes on a film from its Wikipedia article (Note): Did you know and The ending, explained, side sheets from ⋯,
  * and the parents' note on a family title's page. The worker's kept one, else the home server writes it: without one in
- * the build there are none of these, as Story so far's recap.
+ * the build there are none of these.
  */
 final class FilmNotes extends Main.Part {
     FilmNotes(Main m) {

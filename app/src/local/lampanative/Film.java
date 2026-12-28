@@ -1,5 +1,6 @@
 package local.lampanative;
 
+import java.nio.charset.StandardCharsets;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.time.LocalDate;
@@ -125,15 +126,10 @@ record Film(String name, String original, String line, String overview, List<Sco
         return List.of();
     }
 
-    // POST /recap to the home server (voice-claude.py): the series, the last episode watched and the overviews up to
-    // it, [label, name, overview] oldest first. key: what it keeps the summary under, written once per episode.
-    static String recapBody(Home.Card c, int season, int episode, List<String[]> episodes, String language)
-        throws JSONException {
-        JSONArray a = new JSONArray();
-        for (String[] e : episodes) a.put(new JSONArray().put(e[0]).put(e[1]).put(e[2]));
-        return new JSONObject().put("key", c.type() + "_" + c.id() + " S" + season + "E" + episode)
-            .put("series", c.name()).put("year", c.year()).put("upto", "season " + season + ", episode " + episode)
-            .put("episodes", a).put("language", language).toString();
+    // The worker's recap up to an episode (the last one watched), in language ("Russian": Settings.language).
+    static String recapUrl(Home.Card c, int season, int episode, String language) {
+        return Home.worker + "/recap/" + c.id() + "/" + season + "/" + episode + "?lang="
+            + java.net.URLEncoder.encode(language, StandardCharsets.UTF_8);
     }
 
     static List<Episode> season(String json) throws JSONException {

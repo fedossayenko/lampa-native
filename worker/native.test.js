@@ -872,6 +872,7 @@ function d1() {
   db.exec(readFileSync(new URL('./kids.sql', import.meta.url), 'utf8'));
 
   db.exec(readFileSync(new URL('./notes.sql', import.meta.url), 'utf8'));
+  db.exec(readFileSync(new URL('./recaps.sql', import.meta.url), 'utf8'));
   db.exec(readFileSync(new URL('./health.sql', import.meta.url), 'utf8'));
 
   const stmt = (sql, args = []) => ({
@@ -4840,4 +4841,56 @@ test('hourly cron: its whole tree\'s Worker invocations, counted, 30 at most of 
   await worker.scheduled({ cron: '23 * * * *', scheduledTime: Date.UTC(2026, 9, 31, 5, 23) }, e);
   assert.equal(own.filter((p) => p.startsWith('/kids/refresh/')).length, 24, 'the fullest run: the table filling');
   assert.ok(1 + own.length <= 30, `${1 + own.length} invocations: the cron, ${own.join(', ')}`);
+});
+
+// Story so far's recap: Wikipedia's summaries (the season's page; the series' page under its "Season 1" heading, not
+// Reception's), TMDB's overview where it has none, nothing after the last episode watched; a name the summaries don't
+// have asked once more, then refused; the English recap translated, kept in D1 and read from there.
+test('recap: written from the episodes up to the last one watched, names checked, translated and kept', async () => {
+  const list = (eps) => `{{Episode table|episodes=${eps.map(([n, title, sum]) => `
+{{Episode list
+ |EpisodeNumber = ${n + 10}
+ |EpisodeNumber2 = ${n}
+ |Title = [[Link|${title}]]
+ |ShortSummary = ${sum}<ref>{{cite web|url=x}}</ref>
+}}`).join('')}}}`;
+  const pages = {
+    'Show season 2': list([[1, 'Two', "Ana meets '''Bo''' on [[Mars]]."], [2, 'Three', 'Bo{{nbsp}}lies.'], [3, 'Four', 'Bo dies.']]),
+    'Show (TV series)': `== Episodes ==\n=== Season 1 (2020) ===\n${list([[2, 'One b', 'Ana finds the ship.']])}
+== Reception ==\n=== Season 1 ===\nCritics liked it.`,
+  };
+  const wiki = [];
+  globalThis.fetch = async (url) => {
+    const u = new URL(url);
+    if (u.pathname === '/3/tv/5') return Response.json({ name: 'Show', first_air_date: '2020-01-01', external_ids: { wikidata_id: 'Q9' } });
+    if (u.pathname === '/3/tv/5/season/1') return Response.json({ episodes: [{ episode_number: 1, name: 'One', overview: 'TMDB: Ana wakes up.' }, { episode_number: 2, name: 'One b', overview: 'TMDB two' }] });
+    if (u.pathname === '/3/tv/5/season/2') return new Response('down', { status: 500 });
+    if (u.hostname === 'www.wikidata.org') return Response.json({ entities: { Q9: { sitelinks: { enwiki: { title: 'Show (TV series)' } } } } });
+    const titles = u.searchParams.get('titles').split('|');
+    wiki.push(titles);
+    return Response.json({ query: { pages: titles.filter((t) => pages[t]).map((title) => ({ title, revisions: [{ slots: { main: { content: pages[title] } } }] })) } });
+  };
+  let says = ['Ana and Zed fly.', 'Zed again.'];
+  const e = { ...env, DB: d1(), AI: { calls: [], async run(model, input) { this.calls.push([model, input]); return { choices: [{ message: { content: says.shift() } }] }; } } };
+  const get = () => worker.fetch(new Request('https://w/recap/5/2/2?lang=Russian', { headers: tv }), e);
+  assert.equal((await get()).status, 502, 'Zed is in no summary, twice');
+  const [[model, first], [, again]] = e.AI.calls;
+  assert.equal(model, '@cf/openai/gpt-oss-120b');
+  assert.match(again.messages[0].content, /leave them out: Zed\./);
+  assert.equal(first.messages[1].content, 'Show (2020), up to season 2, episode 2.\n\n'
+    + 'Season 1, episode 1 "One": TMDB: Ana wakes up.\nSeason 1, episode 2 "One b": Ana finds the ship.\n'
+    + 'Season 2, episode 1 "Two": Ana meets Bo on Mars.\nSeason 2, episode 2 "Three": Bo lies.', 'nothing of episode 3');
+  assert.deepEqual(wiki, [['Show season 1', 'Show (TV series) season 1', 'Show series 1', 'Show season 2', 'Show (TV series) season 2',
+    'Show series 2'], ['Show (TV series)', 'List of Show episodes', 'List of Show (TV series) episodes']]);
+  assert.equal(e.DB.raw.prepare('SELECT COUNT(*) AS n FROM recaps').get().n, 0, 'a refused one is not kept');
+  says = ['Previously: Ana met Bo on Mars, and Bo lied.', 'Ранее: Ана встретила Бо на Марсе.'];
+  const res = await get();
+  assert.deepEqual(await res.json(), { text: 'Ранее: Ана встретила Бо на Марсе.' });
+  assert.match(e.AI.calls.at(-1)[1].messages[0].content, /into Russian/);
+  assert.equal(e.AI.calls.at(-1)[1].messages[1].content, 'Previously: Ana met Bo on Mars, and Bo lied.');
+  const calls = e.AI.calls.length;
+  globalThis.fetch = async () => assert.fail('kept: nothing fetched');
+  assert.deepEqual(await (await get()).json(), { text: 'Ранее: Ана встретила Бо на Марсе.' });
+  assert.equal(e.AI.calls.length, calls);
+  assert.equal((await worker.fetch(new Request('https://w/recap/5/2/2'), e)).status, 403, 'the stick only');
 });

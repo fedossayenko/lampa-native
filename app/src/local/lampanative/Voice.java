@@ -60,7 +60,7 @@ final class Voice {
             + ".apk from this version's release, or run tools/install.sh.";
     }
 
-    // What the home server (Claude for voice search and Story so far, plain http on the home network) gets instead of
+    // What the home server (Claude for voice search and a film's notes, plain http on the home network) gets instead of
     // the play token: {X-Home-Time, X-Home-Sig}, the time in ms and HMAC-SHA256(token, "home\n" + time + "\n" + body)
     // in hex. It opens nothing at the worker if read on the way, and the server takes a request within 60 s of its time
     // and once, so a copy of it can't be sent again or with another body.

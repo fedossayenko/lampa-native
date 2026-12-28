@@ -184,7 +184,7 @@ public class Main extends Activity {
     volatile long refusedAt; // when the streams addon last refused the worker (Sources.refusedLately); 0: never
     static int alive; // Mains in this process (UI thread): AskActivity ends one that has none
     String updateRepo; // the build's UPDATE_REPO, "owner/name" ("" made by hand): whose releases Settings → Update offers
-    String homeServer; // the build's HOME_SERVER, "host:port" ("" none): Claude for voice search, Story so far and a film's notes
+    String homeServer; // the build's HOME_SERVER, "host:port" ("" none): Claude for voice search and a film's notes
     // Whether it answers (askHomeUp, askHome's connection): the last answer and its time (elapsedRealtime, 0: not asked yet)
     volatile boolean homeAnswers;
     volatile long homeAskedAt;
@@ -1406,26 +1406,24 @@ public class Main extends Activity {
         return true;
     }
 
-    // Story so far: the last three episodes watched with TMDB's overviews, and over them
-    // Claude's summary of the series up to the last one: written once per episode on the home server
-    // (voice-claude.py's /recap, Opus, nothing after it) and kept there. Away from home: the overviews only.
+    // Story so far: the last three episodes watched with TMDB's overviews, and over them a recap of the series up to the
+    // last one: the worker's /recap (a free Workers AI model from Wikipedia's episode summaries, nothing after it),
+    // written once per episode and language and kept there.
     void storySoFar(Home.Card c, List<int[]> last) {
         int[] upto = last.get(last.size() - 1);
         LinearLayout list = ux.sheet("Story so far", "Up to S" + upto[0] + " E" + upto[1], null);
-        LinearLayout claude = ux.sheetRow("Previously", "Claude is writing it…", null, v -> {});
-        TextView summary = (TextView) claude.getChildAt(1);
+        LinearLayout recap = ux.sheetRow("Previously", "Writing it…", null, v -> {});
+        TextView summary = (TextView) recap.getChildAt(1);
         summary.setMaxLines(60);
-        boolean recap = homeLooksUp(); // Claude's recap: only while the home server answers
-        if (recap) list.addView(claude);
+        list.addView(recap);
         list.addView(ux.section("Last time"));
         String lang = Sources.storyLang(langs());
-        // its own thread, as play()'s: the recap may wait 150 s on the home server, and one of the pool's three would
+        // its own thread, as play()'s: the recap may take a minute the first time, and one of the pool's three would
         // sit there while posters and pages queue behind it
         thread("story", () -> {
-            // the seasons of the last three, and the one before the last's (Claude's overviews)
+            // the seasons of the last three
             Set<Integer> numbers = new java.util.TreeSet<>();
             for (int[] e : last) numbers.add(e[0]);
-            if (upto[0] > 1) numbers.add(upto[0] - 1);
             Map<Integer, List<Film.Episode>> seasons = new HashMap<>();
             for (int n : numbers) {
                 try {
@@ -1434,41 +1432,28 @@ public class Main extends Activity {
                     Log.w(TAG, "story so far: season " + n, e);
                 }
             }
-            List<String[]> told = new ArrayList<>(); // [label, name, overview] up to the last one watched
-            for (int n : numbers) {
-                for (Film.Episode e : seasons.getOrDefault(n, List.of())) {
-                    if (n < upto[0] || e.number() <= upto[1]) told.add(new String[] {"S" + n + " E" + e.number(),
-                        e.name(), e.overview()});
-                }
-            }
             ui.post(() -> {
                 if (!list.isAttachedToWindow()) return;
                 for (int[] at : last) {
                     String label = "S" + at[0] + " E" + at[1];
-                    String[] e = told.stream().filter(x -> x[0].equals(label)).findFirst().orElse(null);
+                    Film.Episode e = seasons.getOrDefault(at[0], List.of()).stream().filter(x -> x.number() == at[1])
+                        .findFirst().orElse(null);
                     // its season not read: TMDB didn't answer, not "no summary"
-                    LinearLayout r = ux.sheetRow(e == null || e[1].isEmpty() ? label : label + " · " + e[1],
-                        e != null && !e[2].isEmpty() ? e[2] : seasons.containsKey(at[0]) ? "No summary on TMDB"
+                    LinearLayout r = ux.sheetRow(e == null || e.name().isEmpty() ? label : label + " · " + e.name(),
+                        e != null && !e.overview().isEmpty() ? e.overview() : seasons.containsKey(at[0]) ? "No summary on TMDB"
                             : "TMDB isn't answering: try again in a minute.", null, v -> {});
                     ((TextView) r.getChildAt(1)).setMaxLines(20);
                     list.addView(r);
                 }
             });
             String text = null;
-            if (!recap) return;
-            if (told.isEmpty()) {
-                ui.post(() -> summary.setText("TMDB isn't answering: try again in a minute."));
-                return;
-            }
-            try {
-                Answer a = askHome("/recap", Film.recapBody(c, upto[0], upto[1], told, Settings.language(lang)),
-                    150000); // Opus: ~20-40 s the first time
-                if (a.code() == 200) text = new JSONObject(a.body()).getString("text");
-                else Log.w(TAG, "story so far: Claude answered " + a.code());
+            try { // ~5-60 s the first time (a reasoning model, and the translation); 135 s at most on the worker
+                text = new JSONObject(new String(read(Film.recapUrl(c, upto[0], upto[1], Settings.language(lang)), null,
+                    150000), StandardCharsets.UTF_8)).getString("text");
             } catch (IOException | JSONException e) {
-                Log.w(TAG, "story so far: no Claude", e);
+                Log.w(TAG, "story so far: no recap", e);
             }
-            String shown = text != null ? text : "Claude isn't answering (the home server): the episodes below.";
+            String shown = text != null ? text : "No recap this time: the episodes below.";
             ui.post(() -> summary.setText(shown));
         });
     }

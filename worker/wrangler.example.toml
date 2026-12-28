@@ -16,7 +16,7 @@ binding = "DB"
 database_name = "<D1_NAME>"
 database_id = "<D1_ID>"
 
-# Voice search: speech to text, and a free model reading it when no home server answers.
+# Voice search: speech to text, and a free model reading it when no home server answers; Story so far's recap.
 [ai]
 binding = "AI"
 

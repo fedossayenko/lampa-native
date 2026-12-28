@@ -156,16 +156,15 @@ class FilmTest {
             .equals(List.of("[1, 6]", "[1, 7]", "[2, 1]"));
         assert Film.before(seasons, new int[] {1, 2}, 3).size() == 1; // only S1 E1 before it
         assert Film.before(seasons, new int[] {1, 1}, 3).isEmpty() && Film.before(seasons, null, 3).isEmpty();
+        // a new season's first episode: offered, up to the season before's last (its recap's "up to S1 E7")
+        assert Film.before(seasons, new int[] {2, 1}, 3).stream().map(java.util.Arrays::toString).toList()
+            .equals(List.of("[1, 5]", "[1, 6]", "[1, 7]"));
     }
 
-    void testRecapBody() throws Exception {
-        String b = Film.recapBody(new Home.Card(1396, "tv", "Breaking Bad", "2008", "/p", 89, ""), 2, 8,
-            List.<String[]>of(new String[] {"S2 E8", "Better Call Saul", "Badger is arrested."}), "Russian");
-        org.json.JSONObject o = new org.json.JSONObject(b);
-        assert o.getString("key").equals("tv_1396 S2E8") && o.getString("upto").equals("season 2, episode 8") : b;
-        assert o.getString("series").equals("Breaking Bad") && o.getString("year").equals("2008") : b;
-        assert o.getJSONArray("episodes").getJSONArray(0).getString(2).equals("Badger is arrested.") : b;
-        assert o.getString("language").equals("Russian") : b;
+    // The worker's recap: up to the last episode watched, in the language's English name.
+    void testRecapUrl() {
+        assert Film.recapUrl(new Home.Card(1396, "tv", "Breaking Bad", "2008", "/p", 89, ""), 2, 8, "Old Norse")
+            .endsWith("/recap/1396/2/8?lang=Old+Norse");
     }
 
     // A date in a shape we can't read says nothing, as none does.
