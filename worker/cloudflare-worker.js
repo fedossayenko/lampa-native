@@ -1154,7 +1154,7 @@ async function recapEnglish(env, id, season, episode, until) {
   const [show, ...tmdbSeasons] = await Promise.all([tmdb(env, `tv/${id}`, '&append_to_response=external_ids'),
     ...seasons.map((k) => tmdb(env, `tv/${id}/season/${k}`))].map((p) => p.then(json).catch(() => null)));
   if (!show) return { status: 502, error: 'TMDB unavailable.' };
-  const wikiRead = await wikiSeasons(show.external_ids?.wikidata_id, seasons, left);
+  const wikiRead = await wikiSeasons(show.external_ids?.wikidata_id, seasons, left, show.number_of_seasons);
   const wiki = wikiRead.got;
   // a season TMDB didn't give (an error, a timeout) is a failed read too: its summaries may be what is missing
   const failed = wikiRead.failed || tmdbSeasons.some((s) => !s);
@@ -1227,11 +1227,16 @@ function unsourced(text, source) {
 // season it has none for left out; failed when a read failed (what the others gave is still in got). Three
 // subrequests at most (Wikidata, the seasons' pages, the series' page and its list); a page's wikitext is 50-200 KB,
 // parsed here in ~1 ms (measured on The Office's, Foundation's, Slow Horses'), whole pages only asked when the seasons'
-// own have nothing. left(ms): what is left of the route's time, at most ms.
+// own have nothing. left(ms): what is left of the route's time, at most ms. count: TMDB's number of seasons.
+// Fail closed: a page's summaries are taken for season k only when k is certain: the page has "Season k" / "Series k"
+// headings (its section, any level), or else it was reached from one season's title asked ("Show season 2", even
+// through a redirect to "Show: Subtitle"; not through one to a section) and from no other season's, or else the show
+// has one season. Anything else ("Season One", "Part 2", a multi-season page with no headings, a number repeated in a
+// section) gives none for it, and TMDB's overviews stand in.
 // Namesakes: the pages are taken in the order of the titles asked (the article's own first), and one reached only
 // through a title without the article's "(American TV series)" ("The Office series 2", the British one, or "List of
 // Show episodes") only when its lead links to the article.
-async function wikiSeasons(qid, seasons, left = (ms) => ms) {
+async function wikiSeasons(qid, seasons, left, count) {
   const got = new Map();
   // JSON from url, null on a failure (a timeout, an error status, a bad body): then failed, and what was read kept
   let failed = false;
@@ -1245,8 +1250,9 @@ async function wikiSeasons(qid, seasons, left = (ms) => ms) {
   const base = title.replace(/ \([^)]*\)$/, ''); // "Foundation (TV series)": "Foundation season 2"
   // the seasons' own pages (one may lead to the series' page, at its section), then the series' page and its list
   const linked = new RegExp(`\\[\\[\\s*${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '[ _]')}\\s*[|\\]]`);
-  for (const titles of [seasons.flatMap((k) => [`${title} season ${k}`, `${base} season ${k}`, `${base} series ${k}`]),
-    [title, `List of ${title} episodes`, `List of ${base} episodes`]]) {
+  const ofSeason = new Map(seasons.flatMap((k) => [`${title} season ${k}`, `${base} season ${k}`, `${base} series ${k}`]
+    .map((t) => [t, k])));
+  for (const titles of [[...ofSeason.keys()], [title, `List of ${title} episodes`, `List of ${base} episodes`]]) {
     if (seasons.every((k) => got.has(k))) break;
     const asked = [...new Set(titles)];
     const res = await read('https://en.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&redirects=1'
@@ -1254,23 +1260,30 @@ async function wikiSeasons(qid, seasons, left = (ms) => ms) {
     if (!res) break;
     const query = res.query || {};
     // where each title asked leads (normalized, then redirected), and so each page's first title asked
-    const to = new Map([...(query.normalized || []), ...(query.redirects || [])].map((r) => [r.from, r.to]));
-    const lead = (t) => { for (let i = 0; i < 5 && to.has(t); i++) t = to.get(t); return t; };
-    const rank = new Map(), own = new Set();
+    const to = new Map([...(query.normalized || []), ...(query.redirects || [])].map((r) => [r.from, r]));
+    // -> [page, whether a redirect on the way went to a section of it]
+    const lead = (t) => {
+      let section = false;
+      for (let i = 0; i < 5 && to.has(t); i++) { section ||= Boolean(to.get(t).tofragment); t = to.get(t).to; }
+      return [t, section];
+    };
+    const rank = new Map(), own = new Set(), claims = new Map(); // page -> the seasons whose titles led to it whole
     asked.forEach((t, i) => {
-      const p = lead(t);
+      const [p, section] = lead(t);
       if (!rank.has(p)) rank.set(p, i);
       if (t.includes(title)) own.add(p);
+      if (ofSeason.has(t) && !section) claims.set(p, new Set([...(claims.get(p) || []), ofSeason.get(t)]));
     });
     const pages = (query.pages || []).filter((p) => rank.has(p.title)).sort((a, b) => rank.get(a.title) - rank.get(b.title));
     for (const page of pages) {
       const text = page.revisions?.[0]?.slots?.main?.content;
-      const number = Number(page.title.match(/ (?:season|series) (\d+)$/)?.[1]); // a season's page: that season, whole
       if (!text || !(base === title || own.has(page.title) || page.title.includes(title)
         || linked.test(text.split(/\n==/)[0]))) continue;
+      const headed = seasonHeads(text).length > 0, claimed = [...(claims.get(page.title) || [])];
       for (const k of seasons) {
-        if (got.has(k) || (number && number !== k)) continue;
-        const found = wikiEpisodes(text, k, Boolean(number));
+        const whole = !headed && (claimed.length ? claimed.length === 1 && claimed[0] === k : count === 1 && k === 1);
+        if (got.has(k) || !(headed || whole)) continue;
+        const found = wikiEpisodes(text, k, whole);
         if (found.size) got.set(k, found);
       }
     }
@@ -1278,26 +1291,32 @@ async function wikiSeasons(qid, seasons, left = (ms) => ms) {
   return { got, failed };
 }
 
-// The {{Episode list}} templates (and /sublist's) of season n in a page's wikitext: a season page's all; a series' or
-// list's under its "Season n" / "Series n" heading, the first such section that has them (Reception's "Season 1" has
-// none); a page with no season headings counts as season 1. -> Map(episode number -> {title, summary}), plain text.
+// A page's "Season n" / "Series n" headings, any level: [{n, level, at (where its line ends), end (the next heading
+// of its level or above)}].
+function seasonHeads(text) {
+  const all = [...text.matchAll(/^(=+)([^=\n].*)$/gm)].map((h) => ({ level: h[1].length, line: h[2], index: h.index,
+    at: h.index + h[0].length }));
+  return all.flatMap((h, i) => {
+    const n = Number(h.line.match(/^\s*(?:Season|Series)\s+(\d+)\b/)?.[1]);
+    if (!n) return [];
+    const next = all.slice(i + 1).find((o) => o.level <= h.level);
+    return [{ n, at: h.at, end: next ? next.index : text.length }];
+  });
+}
+
+// The {{Episode list}} templates (and /sublist's) of season n in a page's wikitext: whole, all of the page's; else
+// under its "Season n" / "Series n" headings, the first such section that has them (Reception's "Season 1" has
+// none). A number read twice in it (the numbers restart: parts, seasons under other headings): none, fail closed.
+// -> Map(episode number -> {title, summary}), plain text.
 function wikiEpisodes(text, n, whole) {
-  let parts = [text];
-  if (!whole) {
-    const heads = [...text.matchAll(/^(=+)\s*(?:Season|Series)\s+(\d+)\b.*$/gm)];
-    if (heads.length) {
-      parts = heads.filter((h) => Number(h[2]) === n).map((h) => {
-        const rest = text.slice(h.index + h[0].length);
-        const end = rest.search(new RegExp('^={2,' + h[1].length + '}[^=]', 'm'));
-        return end < 0 ? rest : rest.slice(0, end);
-      });
-    } else if (n !== 1) parts = [];
-  }
+  const parts = whole ? [text] : seasonHeads(text).filter((h) => h.n === n).map((h) => text.slice(h.at, h.end));
   for (const part of parts) {
-    const found = new Map();
+    const found = new Map(), seen = new Set();
     for (let at = part.indexOf('{{Episode list'); at >= 0; at = part.indexOf('{{Episode list', at + 2)) {
       const p = templateParams(part, at);
       const number = episodeNumber(p, 'EpisodeNumber2') || episodeNumber(p, 'EpisodeNumber');
+      if (number && seen.has(number)) return new Map();
+      seen.add(number);
       const summary = plain(p.ShortSummary || '');
       const title = p.Title ?? Object.keys(p).filter((k) => /^Title_\d+$/.test(k)).map((k) => p[k]).join(' / ');
       if (summary && number) found.set(number, { title: plain(title || ''), summary });

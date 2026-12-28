@@ -4947,6 +4947,64 @@ test('recap: redirects, a parenthesised article\'s list of episodes, the source 
   assert.equal(e.DB.raw.prepare('SELECT COUNT(*) AS n FROM recaps').get().n, 1);
 });
 
+// Fail closed on the season: a season's title redirected to a subtitled page ("Show season 2" -> "Show: Rise") is
+// that season's, its number from the title asked, and taken for no other season; a multi-season page whose sections
+// aren't "Season N" ("Part 1", "Season One") or whose numbers repeat gives nothing, TMDB's overviews stand in; a
+// level-1 "= Season 1 =" heading is read, not thrown on.
+test('recap: a season only when certain: subtitled redirects, no season headings, repeated numbers, level-1 headings', async () => {
+  const ep = (n, sum) => `{{Episode list\n |EpisodeNumber2 = ${n}\n |ShortSummary = ${sum}\n}}`;
+  let pages, redirects, seasons;
+  const wiki = [];
+  globalThis.fetch = async (url) => {
+    const u = new URL(url);
+    if (u.pathname === '/3/tv/9') {
+      return Response.json({ name: 'Show', first_air_date: '2020-01-01', number_of_seasons: seasons, external_ids: { wikidata_id: 'Q9' } });
+    }
+    if (u.pathname.startsWith('/3/tv/9/season/')) {
+      const k = u.pathname.split('/').at(-1);
+      return Response.json({ episodes: [1, 2].map((n) => ({ episode_number: n, overview: `TMDB ${k}.${n}.` })) });
+    }
+    if (u.hostname === 'www.wikidata.org') return Response.json({ entities: { Q9: { sitelinks: { enwiki: { title: 'Show' } } } } });
+    const titles = u.searchParams.get('titles').split('|');
+    wiki.push(titles);
+    const shown = new Set(titles.map((t) => redirects.find((r) => r.from === t)?.to ?? t));
+    return Response.json({ query: { redirects: redirects.filter((r) => titles.includes(r.from)),
+      pages: [...shown].filter((t) => pages[t]).map((title) => ({ title, revisions: [{ slots: { main: { content: pages[title] } } }] })) } });
+  };
+  const e = { ...env, DB: d1(), AI: { calls: [], async run(model, input) { this.calls.push(input); return { choices: [{ message: { content: 'the story goes on.' } }] }; } } };
+  const source = async (s, n) => {
+    e.AI.calls = [];
+    assert.equal((await worker.fetch(new Request(`https://w/recap/9/${s}/${n}`, { headers: tv }), e)).status, 200);
+    e.DB.raw.prepare('DELETE FROM recaps').run();
+    return e.AI.calls[0].messages[1].content.split('\n\n')[1];
+  };
+  // "Show season 2" -> "Show: Rise" (no section, no headings): season 2's; "Show season 1" has no page
+  seasons = 3;
+  pages = { 'Show: Rise': `The second season of [[Show]].\n== Episodes ==\n${ep(1, 'Ana rises.')}${ep(2, 'Ana falls.')}` };
+  redirects = [{ from: 'Show season 2', to: 'Show: Rise' }];
+  assert.equal(await source(2, 1), 'Season 1, episode 1: TMDB 1.1.\nSeason 1, episode 2: TMDB 1.2.\nSeason 2, episode 1: Ana rises.');
+  // both seasons' titles lead to it, or season 2's to a section of it: not certain, TMDB's
+  redirects = [{ from: 'Show season 1', to: 'Show: Rise' }, { from: 'Show season 2', to: 'Show: Rise' }];
+  assert.equal(await source(2, 1), 'Season 1, episode 1: TMDB 1.1.\nSeason 1, episode 2: TMDB 1.2.\nSeason 2, episode 1: TMDB 2.1.');
+  redirects = [{ from: 'Show season 2', to: 'Show: Rise', tofragment: 'Part 2' }];
+  assert.equal(await source(2, 1), 'Season 1, episode 1: TMDB 1.1.\nSeason 1, episode 2: TMDB 1.2.\nSeason 2, episode 1: TMDB 2.1.');
+  // the series' page, sections not "Season N": the last one's E1 is not season 1's
+  redirects = [];
+  pages = { Show: `== Episodes ==\n=== Part 1 ===\n${ep(1, 'Ana wakes.')}\n=== Season Two ===\n${ep(1, 'Ana dies.')}` };
+  assert.equal(await source(1, 1), 'Season 1, episode 1: TMDB 1.1.', 'no Ana dies');
+  pages = { Show: `== Episodes ==\n${ep(1, 'Ana wakes.')}\n` };
+  assert.equal(await source(1, 1), 'Season 1, episode 1: TMDB 1.1.', 'one section, but more seasons');
+  seasons = 1;
+  assert.equal(await source(1, 1), 'Season 1, episode 1: Ana wakes.', 'a one-season show: its page is season 1');
+  pages = { Show: `== Episodes ==\n${ep(1, 'Ana wakes.')}\n=== Part 2 ===\n${ep(1, 'Ana dies.')}` };
+  assert.equal(await source(1, 1), 'Season 1, episode 1: TMDB 1.1.', 'a number repeated: none');
+  // a level-1 heading, its section up to the next level-1 one
+  seasons = 2;
+  pages = { Show: `= Season 1 =\n${ep(1, 'Ana wakes.')}\n== Cast ==\n= Season 2 =\n${ep(1, 'Ana dies.')}` };
+  assert.equal(await source(1, 1), 'Season 1, episode 1: Ana wakes.');
+  assert.equal(await source(2, 1), 'Season 1, episode 1: Ana wakes.\nSeason 1, episode 2: TMDB 1.2.\nSeason 2, episode 1: Ana dies.');
+});
+
 // An episode's number: a double one's ("1–2", "5{{hr}}6") and NumParts' (EpisodeNumber2_1, _2) its last, so it is told
 // only once all of it is watched; one with no number (and an empty summary before it) left out, TMDB's overview in its
 // place. A Wikipedia read that fails keeps what the others gave, and the recap is sent but not kept.
