@@ -1762,12 +1762,16 @@ async function torboxLink(env, hash, fileIdx, name, mine) {
   }
 }
 
+// A sample clip (".../Sample/movie-grp.mkv", "sample.mkv"): never the film; on the whole path, a Sample/ folder too
+const isSample = (f) => /\bsample\b/i.test(String(f.name || ''));
+const DISC_STREAM = 'It\'s a Blu-ray or DVD disc\'s stream: the TV can\'t play it. Pick another release.';
+
 async function linkIn(env, id, fileIdx, name) {
   const t = (await torboxApi(env, `mylist?id=${id}&bypass_cache=true`))?.data;
   if (!t) return { id, error: 'TorBox lost it.', status: 502 }; // id: an add of ours still leaves at night
   if (!t.download_present) return { id, progress: Math.round((t.progress || 0) * 100) };
   const files = t.files || [];
-  const videos = files.filter((f) => VIDEO.test(f.name) && !/\bsample\b/i.test(f.name));
+  const videos = files.filter((f) => VIDEO.test(f.name) && !isSample(f));
   // a pack row of zamunda.life's names its episode (" · S01E05"): that file, or a release's only video
   const tag = String(name).match(/ · S(\d+)E(\d+)$/);
   // its episode, or a file of two that holds it (Avatar's Bulgarian pack: "S03E09-E10": from the 9th)
@@ -1782,6 +1786,10 @@ async function linkIn(env, id, fileIdx, name) {
     || (tag ? videos.find(holdsIt)
       || (videos.length === 1 ? videos[0] : null)
       : videos.sort((a, b) => b.size - a.size)[0]);
+  // a disc's stream picked, or no video but a disc's files (a DVD's .vob, an .iso, AVCHD's .mts: not in VIDEO): 422, with
+  // the files (play keeps the hash when none of them plays), no link asked
+  const disc = file ? DISC_FILE.test(String(file.name)) : !tag && files.some((f) => DISC_FILE.test(String(f.name)));
+  if (disc) return { id, files, file, disc, error: DISC_STREAM, status: 422 };
   if (!file) return { id, error: tag ? `No S${tag[1]}E${tag[2]} in this release.` : 'No video in it.', status: 404 };
   // requestdl takes the key as a parameter (it is built for browser redirects); server to server only
   const dl = await torboxApi(env, `requestdl?token=${encodeURIComponent(env.TORBOX_API_KEY)}&torrent_id=${id}&file_id=${file.id}`);
@@ -1815,22 +1823,18 @@ async function play(request, env, ctx, hash) {
   try {
     const got = await torboxLink(env, hash, Number(q.get('file') ?? -1), q.get('name') || '');
     await played;
+    // A disc's stream (a "BDRemux" that is a lone 00001.m2ts: its name never said, Torrentio gives no file name; a DVD's
+    // .vob): told now, not after DDD fails on it. Kept, so its list shows it as a Disc from then on, only when nothing
+    // in the torrent plays: a pack with .mkv titles beside an .m2ts one (or extra) keeps its rows; a sample doesn't
+    // count (linkIn never picks one either)
+    if (got.disc && !got.files.some((x) => VIDEO.test(String(x.name)) && !DISC_FILE.test(String(x.name)) && !isSample(x))) {
+      await env.DB?.prepare('INSERT OR REPLACE INTO discs (hash, t) VALUES (?, ?)').bind(hash, Date.now()).run().catch(() => {});
+    }
     if (got.error) return corsError(request, got.error, got.status);
     if (got.progress !== undefined) {
       return new Response(JSON.stringify({ progress: got.progress }), {
         status: 202, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...corsHeaders(request) },
       });
-    }
-    // A disc's stream (a "BDRemux" that is a lone 00001.m2ts: its name never said, Torrentio gives no file name): told
-    // now, not after DDD fails on it. Kept, so its list shows it as a Disc from then on, only when nothing in the torrent
-    // plays: a pack with .mkv titles beside an .m2ts one (or extra) keeps its rows; a sample doesn't count (linkIn never
-    // picks one either)
-    const fileName = (x) => String(x.short_name || x.name || '');
-    if (DISC_FILE.test(fileName(got.file))) {
-      if (!got.files.some((x) => VIDEO.test(fileName(x)) && !DISC_FILE.test(fileName(x)) && !/\bsample\b/i.test(fileName(x)))) {
-        await env.DB?.prepare('INSERT OR REPLACE INTO discs (hash, t) VALUES (?, ?)').bind(hash, Date.now()).run().catch(() => {});
-      }
-      return corsError(request, 'It\'s a Blu-ray or DVD disc\'s stream: the TV can\'t play it. Pick another release.', 422);
     }
     // its audio for the source chips, with the link in hand: no TorBox add spent on it
     // (in a call of its own when it can: up to 24 range reads and the frame walks on top of Play's work could pass the

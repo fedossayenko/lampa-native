@@ -65,13 +65,6 @@ final class Kids {
         return leftMs <= 0 ? "No time left today" : time((int) (leftMs / 60_000)) + " left today";
     }
 
-    // Where a film stopped: "48:10", "1:02:03"
-    static String clock(long seconds) {
-        long h = seconds / 3600;
-        String m = String.format(Locale.ROOT, h > 0 ? "%02d:%02d" : "%d:%02d", seconds / 60 % 60, seconds % 60);
-        return h > 0 ? h + ":" + m : m;
-    }
-
     /**
      * The day's time (day: the local date's epoch day). A clock moved back keeps the latest day seen and what was used
      * in it; only a later day starts anew. ponytail: a clock moved forward does start one
@@ -284,12 +277,6 @@ final class Kids {
 
     static final String CONTINUE = "Continue";
 
-    // Where DDD starts a Kids play (ms): Resume at …'s point (fromMs, near the end: Timeline.nearEnd), else the point kept
-    // here as Timeline.startMs reads it (from 0 once at 90 %).
-    static long startMs(long fromMs, Timeline.Point at) {
-        return fromMs >= 0 ? fromMs : Timeline.startMs(at.time(), at.percent());
-    }
-
     // Points (Timeline.Point) as the prefs keep them: "600 5400 11 1798140920322", the last when it was saved (ms: Resume
     // at … near the end, Timeline.nearEnd); one kept before it has three ("600 5400 11": not known)
     static String save(Timeline.Point p) {
@@ -355,10 +342,6 @@ final class Kids {
     // that has one (TorBox starts getting it); null: nothing. TorBox not answering (every row's cached unknown) and
     // nothing found: an IOException (try again), not "nothing". refused: what /play refused this run as a disc's stream
     // (Sources.refusal keys): passed over, else every press would pick it again.
-    static Found find(String langs, String prefer, Pages pages) throws IOException, JSONException {
-        return find(langs, prefer, Set.of(), pages);
-    }
-
     static Found find(String langs, String prefer, Set<String> refused, Pages pages) throws IOException, JSONException {
         Found later = null;
         boolean rows = false, checked = false;
@@ -382,10 +365,6 @@ final class Kids {
         }
         if (later == null && rows && !checked) throw new IOException("TorBox didn't answer the cache check");
         return later;
-    }
-
-    static Sources.Source pick(List<Sources.Source> found, String prefer) {
-        return pick(found, prefer, Set.of());
     }
 
     static Sources.Source pick(List<Sources.Source> found, String prefer, Set<String> refused) {

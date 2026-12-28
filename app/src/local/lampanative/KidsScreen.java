@@ -148,7 +148,8 @@ final class KidsScreen extends Main.Part {
 
     // ▶ Play, an episode, Continue on another episode: no source list, the best cached release (Kids.pick) by language.
     void play(Film f, Home.Card c, int season, int episode) {
-        if (m.playback.busyIfAsking() || !mayPlay(c)) return;
+        // a second OK right after DDD started: dropped before the search, not after it (past Playback's 2 s by then)
+        if (m.playback.justStarted() || m.playback.busyIfAsking() || !mayPlay(c)) return;
         View level = m.pageTop;
         String langs = langs();
         Timeline.Last last = m.filmPage.last(c); // the same release (its dub) for the next episode
@@ -269,7 +270,7 @@ final class KidsScreen extends Main.Part {
         head.setPadding(0, m.dp(6), 0, 0);
         v.addView(head);
         boolean at = e != null && e.percent() < 90 && e.time() > 10;
-        TextView line = m.ux.text(at ? c.name() + " waits here, at " + Kids.clock(e.time()) + ". More tomorrow."
+        TextView line = m.ux.text(at ? c.name() + " waits here, at " + Ask.clock(e.time() * 1000L) + ". More tomorrow."
             : "More tomorrow.", 20, 0xffdddddd);
         line.setPadding(0, m.dp(12), 0, m.dp(24));
         v.addView(line);

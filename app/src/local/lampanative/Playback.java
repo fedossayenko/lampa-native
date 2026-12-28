@@ -54,7 +54,7 @@ final class Playback extends Main.Part {
     // fromMs: where DDD starts (Continue's Resume at …, a point the worker would start over), -1: the worker's point.
     void play(Film f, Home.Card c, int season, int episode, String hash, int fileIdx, String name,
                       View level, long fromMs) {
-        if (Timeline.secondPress(startedAt, SystemClock.uptimeMillis())) return; // DDD is starting from the first press
+        if (justStarted()) return; // DDD is starting from the first press
         if (busyIfAsking()) return; // a second OK while the link comes: one DDD, one playback
         if (m.kids && !m.kidsScreen.mayPlay(c)) return; // Continue's too: checked, and time left today
         m.asking = true;
@@ -123,7 +123,7 @@ final class Playback extends Main.Part {
                         List<Timeline.Episode> playlist = l.playlist();
                         if (m.kids) {
                             Timeline.Point at = m.kidsScreen.point(key);
-                            startMs = Kids.startMs(fromMs, at); // Resume at … near the end: its point
+                            if (fromMs < 0) startMs = Timeline.startMs(at.time(), at.percent()); // Resume at …: fromMs
                             playlist = Kids.keyed(playlist, f);
                             m.kidsScreen.started(f, c, season, episode);
                         }
@@ -191,6 +191,11 @@ final class Playback extends Main.Part {
     // Releases /play refused this run as a disc's stream (422), Sources.refusal keys: the automatic picks pass them over
     // (Sources.best, Kids.find), a page's ▶ Play read before drops its pick (Sources.unlessRefused)
     final Set<String> discs = java.util.concurrent.ConcurrentHashMap.newKeySet(); // read off the UI thread too
+
+    // A second OK right after DDD was started (Timeline.secondPress): dropped, here and in Kids' Play before its search
+    boolean justStarted() {
+        return Timeline.secondPress(startedAt, SystemClock.uptimeMillis());
+    }
 
     // titles: the playlist's (an episode and the ones after it in its torrent): DDD goes on to the next by itself.
     // skips: the worker's skip times by "season:episode" ("0:0": a film). film: Ask about this moment's (Ask.film).

@@ -961,7 +961,7 @@ public class Main extends Activity {
             if (film.imdb().isEmpty()) return null;
             Sources.Page p = Sources.parse(new String(sourcesScreen.streams(film.imdb(), x.season(), x.episode(), langs, 0),
                 StandardCharsets.UTF_8));
-            if (Sources.best(p) == null) return null;
+            if (Sources.best(p, playback.discs) == null) return null;
             SpannableStringBuilder cached = new SpannableStringBuilder(Sources.BOLT + " Cached");
             cached.setSpan(new Ui.Tint(Home.GREEN, 0xff0a7d3e), 0, cached.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             return cached;

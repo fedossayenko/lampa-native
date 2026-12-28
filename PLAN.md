@@ -636,7 +636,11 @@ shaping; custom-drawn rows would only save Java heap, which is 3–6 MB (log row
       drops that pick (`Playback.discs`, `Sources.unlessRefused`). Review 3: refusals are kept by torrent and file
       (`Sources.refusal`), and the automatic picks pass them over (`Sources.best`, `Kids.find`, the ≡ sheet), so a refused
       .m2ts title in a pack the worker keeps isn't picked on every press; a sample.mkv beside a disc's .m2ts doesn't
-      count as something that plays. A log-only answer doesn't read /mine again (no point changed). A release naming a
+      count as something that plays. A log-only answer doesn't read /mine again (no point changed). Review 4: a sample is
+      one by its whole path (a Sample/ folder; `isSample`, shared with linkIn); a torrent with no video Play knows but a
+      disc's files (a DVD's .vob, an .iso) gets the same 422 and `discs` row, not "No video in it.", and no link is asked
+      for a disc; Continue's autoplay and Coming up's "Cached" pass refusals over; Kids' Play drops a second OK before its
+      search. A release naming a
       stereo layout gets a "3D" badge, last and never picked (`Sources.plays`, the worker's `unplayable` for Kids):
       HSBS, HOU, Half-SBS, halfOU, BD3D, стереопара, 3D-Video alone; the ambiguous SBS, OU, side by side, over under only
       with a 3D/3Д within 40 characters (Review 1: "Side by Side" 2012, Korea's SBS, "TOUT OU RIEN"). "3D" alone doesn't

@@ -71,7 +71,7 @@ class KidsTest {
         assert Kids.time(30).equals("30m") && Kids.time(60).equals("1h") && Kids.time(90).equals("1h 30m");
         assert Kids.leftToday(70 * MIN).equals("1h 10m left today") : Kids.leftToday(70 * MIN);
         assert Kids.leftToday(0).equals("No time left today");
-        assert Kids.clock(2890).equals("48:10") && Kids.clock(3723).equals("1:02:03") && Kids.clock(5).equals("0:05");
+        assert Ask.clock(2_890_000).equals("48:10") && Ask.clock(3_723_000).equals("1:02:03") && Ask.clock(5_000).equals("0:05");
         assert Kids.order("BG,RU").equals("Bulgarian, then Russian") && Kids.order("RU").equals("Russian");
         assert Kids.audio("BG,RU").equals("bg,ru");
         assert Kids.rules("Kids", 90, "BG,RU").equals("Kids' day: 1h 30m, rated up to PG, Bulgarian then Russian audio.");
@@ -134,8 +134,8 @@ class KidsTest {
         Timeline.Point left = Kids.point(Kids.save(new Timeline.Point(4810, 5108, 94, now - 60_000)));
         assert left.updated() == now - 60_000 && Timeline.nearEnd(left, now) : left;
         assert Kids.point("4810 5108 94").updated() == 0 : "kept before: not known, not offered";
-        assert Kids.startMs(4_810_000, left) == 4_810_000 && Kids.startMs(-1, left) == 0 : "Resume at …, Start over";
-        assert Kids.startMs(-1, new Timeline.Point(600, 5108, 11)) == 600_000;
+        assert Timeline.startMs(left.time(), left.percent()) == 0 : "Start over (Resume at … passes its own fromMs)";
+        assert Timeline.startMs(600, 11) == 600_000;
     }
 
     // Only a clear yes opens a title.
@@ -177,23 +177,23 @@ class KidsTest {
 
     void testFind() throws Exception {
         List<Sources.Source> all = List.of(source("disc", 1, 9, "Disc"), source("big", 1, 9), source("same", 1, 9), source("cold", 0, 9));
-        assert Kids.pick(all, "same").hash().equals("same") && Kids.pick(all, null).hash().equals("big");
-        assert Kids.pick(all, "cold").hash().equals("big") : "last played, no longer cached";
+        assert Kids.pick(all, "same", java.util.Set.of()).hash().equals("same") && Kids.pick(all, null, java.util.Set.of()).hash().equals("big");
+        assert Kids.pick(all, "cold", java.util.Set.of()).hash().equals("big") : "last played, no longer cached";
         java.util.Map<String, Sources.Page> pages = new java.util.HashMap<>();
         pages.put("BG0", page(6, source("a", 0, 3)));
         pages.put("BG6", page(0, source("b", 0, 2), source("dead", 0, 0), source("disc", 0, 5, "Disc"), source("master", 0, 4, "Cinema"), source("?", -1, 5)));
         pages.put("RU0", page(6, source("c", 0, 9)));
         pages.put("RU6", page(0, source("d", 1, 9)));
         Kids.Pages from = (lang, at) -> pages.get(lang + at);
-        assert Kids.find("BG,RU", null, from).equals(new Kids.Found(source("d", 1, 9), "RU")) : "cached in the next language, on its second page";
+        assert Kids.find("BG,RU", null, java.util.Set.of(), from).equals(new Kids.Found(source("d", 1, 9), "RU")) : "cached in the next language, on its second page";
         pages.put("RU6", page(0));
-        assert Kids.find("BG,RU", null, from).equals(new Kids.Found(source("b", 0, 2), "BG")) : "none cached: the first language's smallest";
+        assert Kids.find("BG,RU", null, java.util.Set.of(), from).equals(new Kids.Found(source("b", 0, 2), "BG")) : "none cached: the first language's smallest";
         pages.put("BG6", page(0, source("e", 1, 1)));
-        assert Kids.find("BG,RU", null, from).equals(new Kids.Found(source("e", 1, 1), "BG"));
-        assert Kids.find("BG", null, (lang, at) -> page(0, source("dead", 0, 0))) == null;
-        assert Kids.find("BG", null, (lang, at) -> page(0)) == null : "no releases: nothing, not an error";
+        assert Kids.find("BG,RU", null, java.util.Set.of(), from).equals(new Kids.Found(source("e", 1, 1), "BG"));
+        assert Kids.find("BG", null, java.util.Set.of(), (lang, at) -> page(0, source("dead", 0, 0))) == null;
+        assert Kids.find("BG", null, java.util.Set.of(), (lang, at) -> page(0)) == null : "no releases: nothing, not an error";
         try {
-            Kids.find("BG,RU", null, (lang, at) -> page(0, source("?", -1, 5)));
+            Kids.find("BG,RU", null, java.util.Set.of(), (lang, at) -> page(0, source("?", -1, 5)));
             assert false : "TorBox unchecked: not \"nothing ready\"";
         } catch (java.io.IOException e) {
             // KidsScreen: "Can't find it now. Try again."
@@ -204,12 +204,12 @@ class KidsTest {
             assert at == 0 : "no from=6";
             return withBest;
         };
-        assert Kids.find("RU", null, once).equals(new Kids.Found(source("far", 1, 9), "RU"));
-        assert Kids.find("RU", "far", once).source().hash().equals("far");
+        assert Kids.find("RU", null, java.util.Set.of(), once).equals(new Kids.Found(source("far", 1, 9), "RU"));
+        assert Kids.find("RU", "far", java.util.Set.of(), once).source().hash().equals("far");
         // /play refused a release as a disc's stream (an .m2ts title in a pack the worker keeps): the next one, not the
         // same 422 on every press
         Kids.Pages two = (lang, at) -> page(0, source("m2ts", 1, 9), source("mkv", 1, 5));
-        assert Kids.find("RU", null, two).source().hash().equals("m2ts");
+        assert Kids.find("RU", null, java.util.Set.of(), two).source().hash().equals("m2ts");
         java.util.Set<String> refused = java.util.Set.of(Sources.refusal("m2ts", source("m2ts", 1, 9).fileIdx()));
         assert Kids.find("RU", "m2ts", refused, two).source().hash().equals("mkv") : "last played, but refused";
         assert Kids.find("RU", null, refused, once).source().hash().equals("far");
@@ -217,7 +217,7 @@ class KidsTest {
         assert Kids.find("RU", null, java.util.Set.of(Sources.refusal("far", source("far", 1, 9).fileIdx())), (lang, at) -> alone)
             .source().hash().equals("x") : "the worker's pick refused: the seeded one, not it";
         java.util.Map<String, Sources.Page> other = java.util.Map.of("RU0", withBest, "RU6", page(0, source("last", 1, 9)));
-        assert Kids.find("RU", "last", (lang, at) -> other.get(lang + at)).source().hash().equals("last")
+        assert Kids.find("RU", "last", java.util.Set.of(), (lang, at) -> other.get(lang + at)).source().hash().equals("last")
             : "another one played last: looked for on the next page";
     }
 

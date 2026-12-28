@@ -3741,6 +3741,25 @@ test('play: a disc torrent with a sample.mkv beside its .m2ts is still a Disc (a
   assert.equal(e.DB.raw.prepare('SELECT COUNT(*) AS n FROM discs').get().n, 1);
 });
 
+test('play: a sample in a Sample/ folder doesn\'t count either; a DVD\'s .vob files (no video Play knows) are a Disc too', async () => {
+  const e = tlEnv();
+  const count = () => e.DB.raw.prepare('SELECT COUNT(*) AS n FROM discs').get().n;
+  torbox({ ...ready, 'mylist?id': { success: true, data: { ...pack, name: 'Movie.2008.BDRemux.1080p',
+    files: [{ id: 0, name: 'Movie/BDMV/STREAM/00001.m2ts', short_name: '00001.m2ts', size: 3e10 },
+      { id: 1, name: 'Movie/Sample/movie-grp.mkv', short_name: 'movie-grp.mkv', size: 5e7 }] } } });
+  assert.equal((await worker.fetch(new Request(`https://w/play/${H}?file=-1&tl=8`, { headers: stick }), e)).status, 422);
+  assert.equal(count(), 1, 'the Sample/ folder\'s .mkv isn\'t a film');
+  const dvd = 'cd'.repeat(20);
+  torbox({ ...ready, 'mylist?id': { success: true, data: { ...pack, name: 'Movie.1999.DVD9',
+    files: [{ id: 0, name: 'Movie/VIDEO_TS/VTS_01_1.VOB', short_name: 'VTS_01_1.VOB', size: 1e9 },
+      { id: 1, name: 'Movie/VIDEO_TS/VTS_01_2.VOB', short_name: 'VTS_01_2.VOB', size: 1e9 }] } } });
+  const res = await worker.fetch(new Request(`https://w/play/${dvd}?file=-1&tl=9`, { headers: stick }), e);
+  assert.equal(res.status, 422, 'not "No video in it.": the app keeps the refusal');
+  assert.match(await res.text(), /disc's stream/);
+  assert.equal(count(), 2);
+  assert.ok(!asked.some((u) => u.includes('requestdl')), 'no link asked for a disc');
+});
+
 test('play: an .m2ts title in a pack with .mkv titles is refused, but the pack\'s rows stay (no Disc)', async () => {
   const e = tlEnv();
   torbox({ ...ready, 'mylist?id': { success: true, data: { ...pack, name: 'Collection.2010-2014.1080p',

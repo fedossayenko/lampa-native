@@ -232,12 +232,8 @@ final class Sources {
     }
 
     // ▶ Play's release (Settings → Play picks: Best cached): the first cached one, the list being biggest first; never
-    // a whole disc or a cinema master (DDD can't play them). null: none cached.
-    static Source best(List<Source> streams) {
-        return best(streams, Set.of());
-    }
-
-    // The same, past the ones /play refused this run (refused: refusal keys, Playback.discs)
+    // a whole disc or a cinema master (DDD can't play them), nor one /play refused this run (refused: refusal keys,
+    // Playback.discs). null: none cached.
     static Source best(List<Source> streams, Set<String> refused) {
         for (Source s : streams) if (s.cached() == 1 && plays(s) && !refused(s, refused)) return s;
         return null;
@@ -245,10 +241,6 @@ final class Sources {
 
     // The same for a first page: its rows', else the worker's pick among the rest (best), so a cached release past the
     // first rows is found too.
-    static Source best(Page p) {
-        return best(p, Set.of());
-    }
-
     static Source best(Page p, Set<String> refused) {
         Source s = best(p.streams(), refused);
         return s != null ? s : p.best() != null && !refused(p.best(), refused) ? p.best() : null;
@@ -281,9 +273,10 @@ final class Sources {
         return best != null && refused(best, refused) ? null : best;
     }
 
-    // Continue's autoplay: the release remembered, unless it can't play (a master tried once isn't tried again).
-    static boolean autoplays(Source s, boolean autoplay, String prefer) {
-        return autoplay && plays(s) && s.hash().equals(prefer);
+    // Continue's autoplay: the release remembered, unless it can't play (a master tried once isn't tried again), nor
+    // the file /play refused (a season pack's .m2ts episode beside .mkv ones: the list stays to pick another)
+    static boolean autoplays(Source s, boolean autoplay, String prefer, Set<String> refused) {
+        return autoplay && plays(s) && s.hash().equals(prefer) && !refused(s, refused);
     }
 
     // Not a whole disc nor a cinema master (DCP, ProRes), nor 3D (both eyes in one frame): the worker's badges for what
