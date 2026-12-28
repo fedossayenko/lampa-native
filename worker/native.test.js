@@ -4967,14 +4967,18 @@ test('recap: redirects, a parenthesised article\'s list of episodes, the source 
   assert.equal(e.DB.raw.prepare('SELECT COUNT(*) AS n FROM recaps').get().n, 1);
 });
 
-// Words written with capitals that are no new name pass (seen refused live, Loki S2 E3: "God Mischief Lokis", then
-// "Keeper"): a plural or possessive of a source word, one in another case, one starting as a source word does (5
-// letters), a title and what follows it and "of"/"in", an acronym of a source phrase and the other way, a sentence's
-// first word ending as few names do; a name the summaries don't have is still refused.
-test('recap: plurals, possessives, epithets, common nouns and acronyms are no made-up names', async () => {
+// Words written with capitals that are no new name pass (seen refused live: Loki S2 E3 "God Mischief Lokis", then
+// "Keeper"; "Cleons", "Tensions", "Rescued"): a plural or possessive of a source word, one in another case, a
+// sentence's first word that is a common opener or starts as a lower-case source word does, a title and what follows
+// it and "of"/"in"/"from", an acronym of a source phrase and the other way. Each loosening still refuses what is a new
+// name: Emily/Kelly/Alfred opening a sentence, a place after an ordinary noun ("his brother in Asgard"), a stem of a
+// source word mid-sentence (Maria for Marian), an acronym from chance initials ("FBI" for "finds Bo in"), a name after
+// "Dr." (no sentence end there).
+test('recap: plurals, possessives, epithets, common nouns and acronyms are no made-up names; new names still are', async () => {
   const ep = (n, sum) => `{{Episode list\n |EpisodeNumber2 = ${n}\n |ShortSummary = ${sum}\n}}`;
-  const page = `== Season 1 ==\n${ep(1, "Loki escapes the Time-Keepers and the void. The TVA arrests him, and he joins the Bureau "
-    + 'of Lost Time. Ana is rushed to the emergency room.')}`;
+  const page = `== Season 1 ==\n${ep(1, 'Loki escapes the Time-Keepers and the void. The TVA arrests him, and he joins the Bureau '
+    + 'of Lost Time with Marian, Martin and Carol. Ana is rushed to the emergency room. Cleon determines to win a victory. '
+    + 'Ana finds Bo in an investigation. The Time Variance Authority watches.')}`;
   globalThis.fetch = async (url) => {
     const u = new URL(url);
     if (u.pathname === '/3/tv/7') return Response.json({ name: 'Show', first_air_date: '2021-01-01', number_of_seasons: 1, external_ids: { wikidata_id: 'Q7' } });
@@ -4984,17 +4988,28 @@ test('recap: plurals, possessives, epithets, common nouns and acronyms are no ma
     return Response.json({ query: { pages: titles.filter((x) => x === 'Show').map((title) => ({ title, revisions: [{ slots: { main: { content: page } } }] })) } });
   };
   let says;
-  const e = { ...env, DB: d1(), AI: { calls: [], async run(model, input) { this.calls.push(input); return { choices: [{ message: { content: says.shift() } }] }; } } };
-  const ask = () => worker.fetch(new Request('https://w/recap/7/1/1', { headers: tv }), e);
-  const fine = tale('Tensions grow as the God of Mischief meets other Lokis. Rescued, Loki’s ally faces the Keeper in '
-    + 'the Void. The Time Variance Authority holds him, the BLT watches, the King in the North waits, and Ana is in the ER.');
-  says = [fine];
-  assert.deepEqual(await (await ask()).json(), { text: fine });
-  assert.equal(e.AI.calls.length, 1, 'nothing taken for a made-up name');
-  e.DB = d1();
-  says = [tale('Zed kills Bo.'), tale('Loki meets Zed.')];
-  assert.equal((await ask()).status, 502, 'Zed is in no summary');
-  assert.match(e.AI.calls[2].messages[0].content, /leave them out: Zed, Bo\./);
+  const e = { ...env, AI: { calls: [], async run(model, input) { this.calls.push(input); return { choices: [{ message: { content: says.shift() } }] }; } } };
+  const ask = (said) => {
+    e.DB = d1();
+    e.AI.calls = [];
+    says = [tale(said), tale(said)];
+    return worker.fetch(new Request('https://w/recap/7/1/1', { headers: tv }), e);
+  };
+  for (const fine of ['Tensions grow as the God of Mischief meets other Lokis.', 'Rescued, Loki’s ally faces the Keeper in the Void.',
+    'Along the way the Cleons fall.', 'Determined, Ana goes.', 'The TVA agents hold him, the BLT watches.',
+    'Agents of the Time Variance Authority wait.', 'The King in the North and the Queen from the South wait.',
+    'Ana meets Dr. Martin.', 'The TVA arrests the Lord of Time.']) {
+    const res = await ask(fine);
+    assert.deepEqual(await res.json(), { text: tale(fine) }, fine);
+    assert.equal(e.AI.calls.length, 1, `nothing taken for a made-up name: ${fine}`);
+  }
+  for (const [made, left] of [['Zed kills Bo.', 'Zed'], ['Emily kills Bo.', 'Emily'], ['Kelly meets Ana.', 'Kelly'],
+    ['Alfred meets Ana.', 'Alfred'], ['Loki meets his brother in Asgard.', 'Asgard'],
+    ['Ana and her father from Boston wait.', 'Boston'], ['Ana thanks Maria, Victoria, Martinez and Caroline.', 'Maria, Victoria, Martinez, Caroline'],
+    ['The FBI and the AI wait for Ana.', 'FBI, AI'], ['Ana meets Dr. Kelly.', 'Kelly'], ['Mr. Zed meets Ana.', 'Zed']]) {
+    assert.equal((await ask(made)).status, 502, made);
+    assert.equal(e.AI.calls[1].messages[0].content.split('leave them out: ')[1], `${left}.`, made);
+  }
 });
 
 // Fail closed on the season: a season's title redirected to a subtitled page ("Show season 2" -> "Show: Rise") is
