@@ -3386,7 +3386,7 @@ test('Home: the services\' rows kept 12 hours at the Cloudflare location, a fail
   }
 });
 
-test('Home: 30 new cards a Home; until all are found Home is not kept, the next one brings the rest', async () => {
+test('Home: 20 new cards a Home; until all are found Home is not kept, the next one brings the rest', async () => {
   const many = Array.from({ length: 35 }, (_, i) => ['MOVIE', 100 + i]);
   servicesAnswer({ dnp: many.slice(0, 12), mxx: many.slice(12, 24), prv: many.slice(24), atp: [], sst: [] });
   const e = { ...env, DB: d1() };
@@ -3394,7 +3394,7 @@ test('Home: 30 new cards a Home; until all are found Home is not kept, the next 
   const first = await worker.fetch(new Request('https://w/home?country=BG', { headers: tv }), e, { waitUntil: () => {} });
   assert.equal(first.headers.get('Cache-Control'), 'no-store');
   const count = (rows) => rows.filter(([t]) => t.startsWith('Popular')).reduce((n, [, c]) => n + c.length, 0);
-  assert.equal(count((await first.json()).rows), 30);
+  assert.equal(count((await first.json()).rows), 20);
   const next = await worker.fetch(new Request('https://w/home?country=BG', { headers: tv }), e, { waitUntil: () => {} });
   assert.equal(next.headers.get('Cache-Control'), 'max-age=3600');
   assert.equal(count((await next.json()).rows), 35);
@@ -3443,9 +3443,9 @@ test('Home: a TMDB failure (not a 404) on a card → not done: Home not kept, th
   assert.equal((await next.json()).rows.find(([t]) => t.startsWith('Popular on Disney+'))[1].length, 2);
 });
 
-test('Home: exactly 30 new cards → all asked, nothing cut, Home kept', async () => {
-  const many = Array.from({ length: 30 }, (_, i) => ['MOVIE', 200 + i]);
-  servicesAnswer({ dnp: many.slice(0, 12), mxx: many.slice(12, 24), prv: many.slice(24), atp: [], sst: [] });
+test('Home: exactly 20 new cards → all asked, nothing cut, Home kept', async () => {
+  const many = Array.from({ length: 20 }, (_, i) => ['MOVIE', 200 + i]);
+  servicesAnswer({ dnp: many.slice(0, 12), mxx: many.slice(12), prv: [], atp: [], sst: [] });
   const e = { ...env, DB: d1() };
   e.DB.raw.prepare("INSERT INTO top10 (country, week, rows, asked, t) VALUES ('BG', '2026-11-22', '[]', ?, ?)").run(Date.now(), Date.now());
   const res = await worker.fetch(new Request('https://w/home?country=BG', { headers: tv }), e, { waitUntil: () => {} });
@@ -3503,7 +3503,7 @@ test('Home: JustWatch slower than SERVICES_WAIT → Home without those rows, not
     const first = await worker.fetch(new Request('https://w/home?country=BG', { headers: tv }), e, ctx);
     assert.equal(first.headers.get('Cache-Control'), 'no-store');
     assert.ok(!(await first.json()).rows.some(([t]) => t.startsWith('Popular on')));
-    assert.equal(waits.length, 1);
+    assert.equal(waits.length, 2); // the services' build and the best rows' (none: no MDBList key)
     release();
     await Promise.all(waits);
     const next = await worker.fetch(new Request('https://w/home?country=BG', { headers: tv }), e, ctx);
@@ -5265,13 +5265,13 @@ test('recap: refusals, cut-off answers, API errors, missing summaries, shifted n
 });
 
 // Home's best-reviewed rows (bestRows): TMDB's candidates ranked by the film page's verdict, critics required
-async function bestHome(now, { mdbFails = false } = {}) {
+async function bestHome(now, { mdbFails = false, yearFew = false, home = (e) => worker.fetch(new Request('https://w/home', { headers: tv }), e, { waitUntil: () => {} }) } = {}) {
   const film = (id) => ({ id, title: `F${id}`, release_date: '2026-05-01', poster_path: `/${id}.jpg`, vote_count: 500 });
   const ratings = (id, r) => ({ ids: { tmdb: id }, ratings: Object.entries(r).map(([source, value]) => ({ source, value })) });
   const shows = [11, 12, 13, 14, 15, 16].map((id) => ({ id, name: `S${id}`, first_air_date: '2026-03-01', poster_path: '/s.jpg' }));
   const good = { tomatoes: 90, metacritic: 80, imdb: 8 }; // verdict 84
-  const answer = (path) => {
-    if (path === '/3/discover/movie') return { results: [1, 2, 3, 4, 5, 6, 7].map(film) };
+  const answer = (path, query) => {
+    if (path === '/3/discover/movie') return { results: (yearFew && query.get('vote_count.gte') === '100' ? [1, 2, 3] : [1, 2, 3, 4, 5, 6, 7]).map(film) };
     if (path === '/3/discover/tv') return { results: shows };
     if (path === '/3/movie/popular') return { results: [] }; // a TMDB row: without one Home is a 502
     if (mdbFails) return null;
@@ -5283,12 +5283,12 @@ async function bestHome(now, { mdbFails = false } = {}) {
   const asked = [];
   globalThis.fetch = async (url) => {
     asked.push(new URL(url));
-    const body = answer(new URL(url).pathname);
+    const body = answer(new URL(url).pathname, new URL(url).searchParams);
     return body ? new Response(JSON.stringify(body)) : new Response('down', { status: 500 });
   };
   mock.timers.enable({ apis: ['Date'], now: Date.parse(now) });
   try {
-    const res = await worker.fetch(new Request('https://w/home', { headers: tv }), { ...env, MDBLIST_API_KEY: 'k' }, { waitUntil: () => {} });
+    const res = await home({ ...env, MDBLIST_API_KEY: 'k' });
     const best = (await res.json()).rows.filter(([t]) => t.startsWith('Best')).map(([t, cards]) => [t, cards.map((c) => [c[0], c[5]])]);
     return { best, asked: asked.filter((u) => u.pathname.startsWith('/3/discover/')) };
   } finally {
@@ -5318,4 +5318,35 @@ test('best rows: last year in January and February; out at home; the new rows lo
   assert.equal(fresh.get('primary_release_date.gte'), '2025-12-28');
   assert.equal(fresh.get('release_date.lte'), '2026-12-28');
   assert.equal(series.get('first_air_date.gte'), '2025-12-28');
+});
+
+test('best rows: a dropped year row hides none of its films from the new-at-home row', async () => {
+  assert.deepEqual((await bestHome('2026-12-28T10:00:00Z', { yearFew: true })).best, [ // the year's 3: under 5, dropped
+    ['Best new at home', [[3, 89], [2, 84], [4, 84], [5, 84], [1, 72]]],
+    ['Best new series', [[11, 84], [12, 84], [13, 84], [14, 84], [15, 84]]],
+  ]);
+});
+
+test('best rows: built once a day, a failure kept as none for an hour, the build going on past Home\'s wait', async () => {
+  const kept = new Map();
+  globalThis.caches = { default: {
+    match: async (r) => kept.get(r.url)?.clone(),
+    put: async (r, res) => { kept.set(r.url, res); },
+  } };
+  try {
+    const pending = [];
+    const home = (e) => worker.fetch(new Request('https://w/home', { headers: tv }), e, { waitUntil: (p) => pending.push(p) });
+    const first = await bestHome('2026-12-28T10:00:00Z', { home });
+    await Promise.all(pending);
+    assert.equal(first.asked.length, 6);
+    const again = await bestHome('2026-12-28T20:00:00Z', { home, mdbFails: true }); // the day's rows, nothing asked
+    assert.deepEqual([again.asked.length, again.best.map(([t]) => t)], [0, ['Best of 2026', 'Best new series']]);
+    const failed = await bestHome('2026-12-29T10:00:00Z', { home, mdbFails: true });
+    await Promise.all(pending);
+    assert.equal(failed.asked.length, 6);
+    assert.equal(kept.get('https://best.cache/v3/2026-12-29').headers.get('Cache-Control'), 'max-age=3600');
+    assert.equal((await bestHome('2026-12-29T10:05:00Z', { home, mdbFails: true })).asked.length, 0); // not again
+  } finally {
+    delete globalThis.caches;
+  }
 });

@@ -608,9 +608,10 @@ async function serviceRows(env, ctx, iso) {
       await kept(none);
       return { ...none, from: had.length ? 'cache' : 'built' };
     }
-    // 30: a cold Home's subrequests are 6 TMDB rows + JustWatch + 30 cards + Netflix's first read + 3 cache = 41
-    // of the free plan's 50 (waitUntil's work counts too): raise it, or SERVICES' first, only with that in mind
-    const budget = { left: 30, cut: 0, failed: 0 };
+    // 20: a cold Home's subrequests are 6 TMDB rows + JustWatch + 20 cards + Netflix's first read + 3 cache = 31,
+    // + the day's first best rows (6 TMDB + 2 MDBList + 2 cache) = 41 of the free plan's 50 (waitUntil's work counts
+    // too): raise it, or SERVICES' first, only with that in mind
+    const budget = { left: 20, cut: 0, failed: 0 };
     const cards = await englishCards(env, lists.flat(), [], budget);
     // missing: cards still to come (cut by the budget or failed). tries: builds in a row that left no fewer missing
     // (TMDB refusing 30+ each time, or D1 not keeping what was found, must not keep Home uncached). done: none
@@ -655,7 +656,8 @@ async function upTo(p, ms, fallback) {
 // is also the score their cards show; only titles the critics reviewed, each film in one row. Films only once out to stream or rent (release types 4 digital, 5 physical: a
 // cinema-only or festival film has nothing to play yet). In January and February the year's row is last year's.
 const BEST_MIN = 70;
-const BEST_MAX = 20;
+const BEST_MAX = 12; // a ranked row: its tail is the least useful, and each card is views Home keeps
+const BEST_FEWEST = 5;
 function bestQueries(now) {
   const day = (ms) => new Date(ms).toISOString().slice(0, 10);
   const today = day(now);
@@ -673,14 +675,28 @@ function bestQueries(now) {
   ];
 }
 
-// The rows, built once a day at this location (6 TMDB calls, 2 MDBList batches); [] without MDBList; null: failed.
+// The rows, built once a day at this location (6 TMDB calls, 2 MDBList batches); [] without MDBList. A failure
+// (MDBList's quota used up, TMDB down) is kept as no rows for an hour: Home isn't held up by it again meanwhile.
 async function bestRows(env, ctx, now = Date.now()) {
   if (!env.MDBLIST_API_KEY) return [];
+  const cache = typeof caches === 'undefined' ? null : caches.default;
   const key = new Request(`https://best.cache/v3/${new Date(now).toISOString().slice(0, 10)}`);
-  if (typeof caches !== 'undefined') {
-    const hit = await caches.default.match(key);
-    if (hit) return hit.json();
+  const hit = await cache?.match(key);
+  if (hit) return hit.json();
+  let rows;
+  let age = 86400;
+  try {
+    rows = await buildBest(env, now);
+  } catch (e) {
+    console.log('best', String(e)); // wrangler tail
+    rows = [];
+    age = 3600;
   }
+  await cache?.put(key, new Response(JSON.stringify(rows), { headers: { 'Cache-Control': `max-age=${age}` } }));
+  return rows;
+}
+
+async function buildBest(env, now) {
   const queries = bestQueries(now);
   const found = await Promise.all(queries.map(async ([, type, query]) => {
     const pages = await Promise.all([1, 2].map(async (page) => {
@@ -691,41 +707,43 @@ async function bestRows(env, ctx, now = Date.now()) {
     const seen = new Set();
     return pages.flat().filter((m) => m.poster_path && !seen.has(m.id) && seen.add(m.id));
   }));
-  const scored = {};
-  for (const type of ['movie', 'tv']) {
+  // at most 80 films (2 rows × 2 pages × 20) and 40 series: one batch each
+  const ratings = Object.fromEntries(await Promise.all(['movie', 'tv'].map(async (type) => {
     const ids = [...new Set(found.filter((_, i) => queries[i][1] === type).flat().map((m) => m.id))];
-    if (!ids.length) continue;
-    const { res, body } = await mdbBatch(env, type === 'tv' ? 'show' : 'movie', ids.slice(0, 200));
+    if (!ids.length) return [type, {}];
+    const { res, body } = await mdbBatch(env, type === 'tv' ? 'show' : 'movie', ids);
     if (!body) throw new Error(`MDBList ${res.status}`);
-    scored[type] = body;
-  }
+    return [type, body];
+  })));
   // critics' scores required (a film: RT or Metacritic; a series: Metacritic, as RT's series scores can be 5 reviews'):
   // without them a fandom's votes alone fill the series' row (2026-12: K-dramas with "RT 100%", no Metacritic)
-  const shown = new Set(); // a film once: the new-at-home row leaves out the year's best above it
-  const rows = queries.map(([title, type], i) => [title, found[i]
-    .map((m) => [m, scored[type]?.[m.id] || {}])
-    .filter(([m, r]) => (r.metacritic > 0 || (type === 'movie' && r.tomatoes > 0)) && !shown.has(`${type}${m.id}`))
-    .map(([m, r]) => [m, verdictOf(r)])
-    .filter(([, v]) => v >= BEST_MIN)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, BEST_MAX)
-    .map(([m, v]) => { shown.add(`${type}${m.id}`); const c = cardOf(m, type); c[5] = v; return c; })])
-    .filter(([, cards]) => cards.length >= 5);
-  if (typeof caches !== 'undefined') {
-    const put = caches.default.put(key, new Response(JSON.stringify(rows), { headers: { 'Cache-Control': 'max-age=86400' } }));
-    ctx ? ctx.waitUntil(put) : await put;
-  }
+  const shown = new Set(); // a film once: the new-at-home row leaves out the year's best above it (when that row is kept)
+  const rows = [];
+  queries.forEach(([title, type], i) => {
+    const cards = found[i]
+      .map((m) => [m, ratings[type][m.id] || {}])
+      .filter(([m, r]) => (r.metacritic > 0 || (type === 'movie' && r.tomatoes > 0)) && !shown.has(`${type}${m.id}`))
+      .map(([m, r]) => [m, verdictOf(r)])
+      .filter(([, v]) => v >= BEST_MIN)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, BEST_MAX);
+    if (cards.length < BEST_FEWEST) return;
+    for (const [m] of cards) shown.add(`${type}${m.id}`);
+    rows.push([title, cards.map(([m, v]) => { const c = cardOf(m, type); c[5] = v; return c; })]);
+  });
   return rows;
 }
-const BEST_WAIT = 4000; // Home waits this long for a day's first build; later ones are cached
+const BEST_WAIT = 4000; // Home waits this long for a day's first build (it goes on, kept for the next Home)
 
 async function home(request, env, ctx) {
   let rawBytes = 0;
   const country = new URL(request.url).searchParams.get('country') || '';
+  const building = bestRows(env, ctx).catch((e) => (console.log('best', String(e)), null)); // a cache failure
+  ctx?.waitUntil(building); // goes on past BEST_WAIT and a 502 below, and is kept
   const extra = Promise.all([ // beside TMDB's rows; each failing alone (never unhandled: a 502 below doesn't wait)
     top10Rows(env, ctx, country).catch((e) => (console.log('top10', String(e)), null)), // null: Home not kept
     serviceRows(env, ctx, country).catch((e) => (console.log('services', String(e)), { rows: [], done: false })),
-    upTo(bestRows(env, ctx).catch((e) => (console.log('best', String(e)), null)), BEST_WAIT, null)]); // null: not kept
+    upTo(building, BEST_WAIT, null)]); // null: still building, Home not kept
   const rows = await Promise.all(HOME_ROWS.map(async ([title, path]) => {
     try {
       const res = await tmdb(env, path);
