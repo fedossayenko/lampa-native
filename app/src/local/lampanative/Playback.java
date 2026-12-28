@@ -23,7 +23,6 @@ import android.widget.Toast;
 import java.io.FileNotFoundException;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -148,7 +147,7 @@ final class Playback extends Main.Part {
             boolean refused = disc;
             m.ui.post(() -> {
                 answered();
-                if (refused) discs.add(hash); // the film page's ▶ Play picks it no more (Sources.unlessRefused)
+                if (refused) discs.add(Sources.refusal(hash, fileIdx)); // no automatic pick takes it again (Sources.best)
                 Toast.makeText(m, told, Toast.LENGTH_LONG).show();
             });
         });
@@ -189,8 +188,9 @@ final class Playback extends Main.Part {
     // answered or couldn't start
     private long startedAt;
 
-    // Releases /play refused this run as a disc's stream (422): a page's ▶ Play read its pick before
-    final Set<String> discs = new HashSet<>();
+    // Releases /play refused this run as a disc's stream (422), Sources.refusal keys: the automatic picks pass them over
+    // (Sources.best, Kids.find), a page's ▶ Play read before drops its pick (Sources.unlessRefused)
+    final Set<String> discs = java.util.concurrent.ConcurrentHashMap.newKeySet(); // read off the UI thread too
 
     // titles: the playlist's (an episode and the ones after it in its torrent): DDD goes on to the next by itself.
     // skips: the worker's skip times by "season:episode" ("0:0": a film). film: Ask about this moment's (Ask.film).
@@ -313,7 +313,7 @@ final class Playback extends Main.Part {
         long[] t = p.saved(data.getLongExtra("position", 0), data.getLongExtra("duration", 0),
             "completion".equals(data.getStringExtra("end_by")));
         if (t == null) { // nothing to resume from (it never started: no duration; or back in its first seconds)
-            if (!m.kids) send(p.body(null, ended)); // still how it ended: a failed start was a "0/0m null" row
+            if (!m.kids) send(p.body(null, ended), false); // still how it ended: a failed start was a "0/0m null" row
             return;
         }
         m.marks.put(p.key(), new Timeline.Point((int) t[0], (int) t[1], (int) t[2], System.currentTimeMillis()));
@@ -327,14 +327,15 @@ final class Playback extends Main.Part {
             m.filmPage.askGradeFor = p.card();
             m.filmPage.askGrade();
         }
-        send(p.body(t, ended));
+        send(p.body(t, ended), true);
     }
 
-    // The answer to the worker's /timeline (the point, how it ended).
-    private void send(String json) {
+    // The answer to the worker's /timeline (the point, how it ended). point: a resume point changed, so Continue
+    // browsing (/mine) is read again; a log-only answer changes nothing there.
+    private void send(String json, boolean point) {
         m.load(null, "timeline", () -> m.ask("/timeline", json.getBytes(StandardCharsets.UTF_8)).code(), code -> {
             if (code != 204) Log.w(Main.TAG, "timeline: HTTP " + code);
-            m.loadMine(); // the film just played, in Continue browsing
+            if (point) m.loadMine(); // the film just played, in Continue browsing
         }, () -> { }); // ponytail: lost; keep it on the stick and send it later if this shows up
     }
 }

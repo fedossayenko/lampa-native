@@ -234,15 +234,34 @@ final class Sources {
     // ▶ Play's release (Settings → Play picks: Best cached): the first cached one, the list being biggest first; never
     // a whole disc or a cinema master (DDD can't play them). null: none cached.
     static Source best(List<Source> streams) {
-        for (Source s : streams) if (s.cached() == 1 && plays(s)) return s;
+        return best(streams, Set.of());
+    }
+
+    // The same, past the ones /play refused this run (refused: refusal keys, Playback.discs)
+    static Source best(List<Source> streams, Set<String> refused) {
+        for (Source s : streams) if (s.cached() == 1 && plays(s) && !refused(s, refused)) return s;
         return null;
     }
 
     // The same for a first page: its rows', else the worker's pick among the rest (best), so a cached release past the
     // first rows is found too.
     static Source best(Page p) {
-        Source s = best(p.streams());
-        return s != null ? s : p.best();
+        return best(p, Set.of());
+    }
+
+    static Source best(Page p, Set<String> refused) {
+        Source s = best(p.streams(), refused);
+        return s != null ? s : p.best() != null && !refused(p.best(), refused) ? p.best() : null;
+    }
+
+    // A release /play refused as a disc's stream (422), by its torrent and file: one .m2ts title in a pack doesn't
+    // refuse the pack's .mkv ones (the worker keeps their rows too).
+    static String refusal(String hash, int fileIdx) {
+        return hash + "/" + fileIdx;
+    }
+
+    static boolean refused(Source s, Set<String> refused) {
+        return refused.contains(refusal(s.hash(), s.fileIdx()));
     }
 
     // TorBox didn't answer the check (cached -1 on every row: down, or no key): "nothing cached" isn't known then.
@@ -258,8 +277,8 @@ final class Sources {
 
     // A page's ▶ Play pick, unless /play has refused it since as a disc's stream (refused: Playback.discs): then none,
     // and ▶ Play lists the sources (read past the cache: it is a Disc there).
-    static Source unlessRefused(Source best, java.util.Set<String> refused) {
-        return best != null && refused.contains(best.hash()) ? null : best;
+    static Source unlessRefused(Source best, Set<String> refused) {
+        return best != null && refused(best, refused) ? null : best;
     }
 
     // Continue's autoplay: the release remembered, unless it can't play (a master tried once isn't tried again).

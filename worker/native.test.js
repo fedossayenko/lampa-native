@@ -3732,6 +3732,15 @@ test('play: a release whose file is a disc\'s stream (a "BDRemux" that is a lone
   assert.deepEqual(after.map((r) => [r[0], r[3][0]]), [[hash(1), '720p'], [H, 'Disc']], 'last, a Disc');
 });
 
+test('play: a disc torrent with a sample.mkv beside its .m2ts is still a Disc (a sample isn\'t a film)', async () => {
+  const e = tlEnv();
+  torbox({ ...ready, 'mylist?id': { success: true, data: { ...pack, name: 'Movie.2008.BDRemux.1080p',
+    files: [{ id: 0, name: 'Movie/BDMV/STREAM/00001.m2ts', short_name: '00001.m2ts', size: 3e10 },
+      { id: 1, name: 'Movie/sample.mkv', short_name: 'sample.mkv', size: 5e7 }] } } });
+  assert.equal((await worker.fetch(new Request(`https://w/play/${H}?file=-1&tl=7`, { headers: stick }), e)).status, 422);
+  assert.equal(e.DB.raw.prepare('SELECT COUNT(*) AS n FROM discs').get().n, 1);
+});
+
 test('play: an .m2ts title in a pack with .mkv titles is refused, but the pack\'s rows stay (no Disc)', async () => {
   const e = tlEnv();
   torbox({ ...ready, 'mylist?id': { success: true, data: { ...pack, name: 'Collection.2010-2014.1080p',

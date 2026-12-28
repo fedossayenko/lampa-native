@@ -129,9 +129,16 @@ class SourcesTest {
             9, "x", List.of("RU"), 1, null, null);
         assert Sources.best(List.of(stereo, cached)) == cached : "The House of Magic's 3D releases were tried first";
         assert Kids.pick(List.of(stereo, cached), "s") == cached && !Sources.autoplays(stereo, true, "s");
-        // /play refused it as a disc's stream (422) after the page picked it: ▶ Play lists the sources instead
-        assert Sources.unlessRefused(cached, java.util.Set.of("c")) == null && Sources.unlessRefused(cached, java.util.Set.of()) == cached;
-        assert Sources.unlessRefused(null, java.util.Set.of("c")) == null;
+        // /play refused it as a disc's stream (422) after the page picked it: ▶ Play lists the sources instead. Keyed by
+        // torrent and file: the pack's other files aren't refused
+        java.util.Set<String> refused = java.util.Set.of(Sources.refusal("c", 0));
+        assert Sources.refusal("c", 0).equals("c/0");
+        assert Sources.unlessRefused(cached, refused) == null && Sources.unlessRefused(cached, java.util.Set.of()) == cached;
+        assert Sources.unlessRefused(cached, java.util.Set.of(Sources.refusal("c", 3))) == cached : "another file of it";
+        assert Sources.unlessRefused(null, refused) == null;
+        Sources.Source next = new Sources.Source("n", 0, "Next", List.of("1080p"), "9 GB", 9, "x", List.of("RU"), 1, null, null);
+        assert Sources.best(List.of(cached, next), refused) == next : "the next cached release, not the refused one again";
+        assert Sources.best(new Sources.Page(List.of(), 0, 0, List.of(), cached), refused) == null : "nor the worker's pick";
         assert !Sources.readsAudio(cinema, false, "", 3); // no MKV or MP4 in it to read
         assert !Sources.autoplays(cinema, true, "c") && !Sources.autoplays(disc, true, "a") && Sources.autoplays(cached, true, cached.hash())
             && !Sources.autoplays(cached, false, cached.hash());

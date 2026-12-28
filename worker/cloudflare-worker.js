@@ -1823,10 +1823,11 @@ async function play(request, env, ctx, hash) {
     }
     // A disc's stream (a "BDRemux" that is a lone 00001.m2ts: its name never said, Torrentio gives no file name): told
     // now, not after DDD fails on it. Kept, so its list shows it as a Disc from then on, only when nothing in the torrent
-    // plays: a pack with .mkv titles beside an .m2ts one (or extra) keeps its rows
+    // plays: a pack with .mkv titles beside an .m2ts one (or extra) keeps its rows; a sample doesn't count (linkIn never
+    // picks one either)
     const fileName = (x) => String(x.short_name || x.name || '');
     if (DISC_FILE.test(fileName(got.file))) {
-      if (!got.files.some((x) => VIDEO.test(fileName(x)) && !DISC_FILE.test(fileName(x)))) {
+      if (!got.files.some((x) => VIDEO.test(fileName(x)) && !DISC_FILE.test(fileName(x)) && !/\bsample\b/i.test(fileName(x)))) {
         await env.DB?.prepare('INSERT OR REPLACE INTO discs (hash, t) VALUES (?, ?)').bind(hash, Date.now()).run().catch(() => {});
       }
       return corsError(request, 'It\'s a Blu-ray or DVD disc\'s stream: the TV can\'t play it. Pick another release.', 422);

@@ -527,7 +527,7 @@ final class FilmPage extends Main.Part {
             }
             return Sources.parse(new String(m.sourcesScreen.streams(f.imdb(), 0, 0, langs, 0), StandardCharsets.UTF_8));
         }, p -> {
-            Sources.Source got = Sources.best(p);
+            Sources.Source got = Sources.best(p, m.playback.discs);
             best[0] = got;
             plays.setText(got != null ? playsLine(got) : Sources.unchecked(p.streams()) ? "TorBox isn't answering: ▶ Play lists the sources"
                 : "Nothing cached in " + m.shownLangs() + ": ▶ Play lists the sources");

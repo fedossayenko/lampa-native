@@ -1082,7 +1082,7 @@ public class Main extends Activity {
                 if (series || f.imdb().isEmpty()) return;
                 Sources.Page p = Sources.parse(new String(sourcesScreen.streams(f.imdb(), 0, 0, langs(), 0),
                     StandardCharsets.UTF_8));
-                Sources.Source s = Sources.best(p);
+                Sources.Source s = Sources.best(p, playback.discs);
                 ui.post(() -> {
                     if (overlay != panel) return;
                     if (picks) {

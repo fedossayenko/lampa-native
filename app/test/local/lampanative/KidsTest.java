@@ -206,6 +206,16 @@ class KidsTest {
         };
         assert Kids.find("RU", null, once).equals(new Kids.Found(source("far", 1, 9), "RU"));
         assert Kids.find("RU", "far", once).source().hash().equals("far");
+        // /play refused a release as a disc's stream (an .m2ts title in a pack the worker keeps): the next one, not the
+        // same 422 on every press
+        Kids.Pages two = (lang, at) -> page(0, source("m2ts", 1, 9), source("mkv", 1, 5));
+        assert Kids.find("RU", null, two).source().hash().equals("m2ts");
+        java.util.Set<String> refused = java.util.Set.of(Sources.refusal("m2ts", source("m2ts", 1, 9).fileIdx()));
+        assert Kids.find("RU", "m2ts", refused, two).source().hash().equals("mkv") : "last played, but refused";
+        assert Kids.find("RU", null, refused, once).source().hash().equals("far");
+        Sources.Page alone = new Sources.Page(List.of(source("x", 0, 9)), 0, 1, List.of(), source("far", 1, 9));
+        assert Kids.find("RU", null, java.util.Set.of(Sources.refusal("far", source("far", 1, 9).fileIdx())), (lang, at) -> alone)
+            .source().hash().equals("x") : "the worker's pick refused: the seeded one, not it";
         java.util.Map<String, Sources.Page> other = java.util.Map.of("RU0", withBest, "RU6", page(0, source("last", 1, 9)));
         assert Kids.find("RU", "last", (lang, at) -> other.get(lang + at)).source().hash().equals("last")
             : "another one played last: looked for on the next page";
