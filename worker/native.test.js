@@ -5265,7 +5265,7 @@ test('recap: refusals, cut-off answers, API errors, missing summaries, shifted n
 });
 
 // Home's best-reviewed rows (bestRows): TMDB's candidates ranked by the film page's verdict, critics required
-async function bestHome(now, { mdbFails = false, yearFew = false, home = (e) => worker.fetch(new Request('https://w/home', { headers: tv }), e, { waitUntil: () => {} }) } = {}) {
+async function bestHome(now, { mdbFails = false, yearFew = false, mdbSlow = null, home = (e) => worker.fetch(new Request('https://w/home', { headers: tv }), e, { waitUntil: () => {} }) } = {}) {
   const film = (id) => ({ id, title: `F${id}`, release_date: '2026-05-01', poster_path: `/${id}.jpg`, vote_count: 500 });
   const ratings = (id, r) => ({ ids: { tmdb: id }, ratings: Object.entries(r).map(([source, value]) => ({ source, value })) });
   const shows = [11, 12, 13, 14, 15, 16].map((id) => ({ id, name: `S${id}`, first_air_date: '2026-03-01', poster_path: '/s.jpg' }));
@@ -5283,14 +5283,15 @@ async function bestHome(now, { mdbFails = false, yearFew = false, home = (e) => 
   const asked = [];
   globalThis.fetch = async (url) => {
     asked.push(new URL(url));
+    if (mdbSlow && new URL(url).hostname === 'api.mdblist.com') await mdbSlow;
     const body = answer(new URL(url).pathname, new URL(url).searchParams);
     return body ? new Response(JSON.stringify(body)) : new Response('down', { status: 500 });
   };
   mock.timers.enable({ apis: ['Date'], now: Date.parse(now) });
   try {
-    const res = await home({ ...env, MDBLIST_API_KEY: 'k' });
+    const res = await home({ ...env, MDBLIST_API_KEY: 'k', BEST_WAIT: '20' });
     const best = (await res.json()).rows.filter(([t]) => t.startsWith('Best')).map(([t, cards]) => [t, cards.map((c) => [c[0], c[5]])]);
-    return { best, asked: asked.filter((u) => u.pathname.startsWith('/3/discover/')) };
+    return { best, asked: asked.filter((u) => u.pathname.startsWith('/3/discover/')), cache: res.headers.get('Cache-Control') };
   } finally {
     mock.timers.reset();
   }
@@ -5344,8 +5345,30 @@ test('best rows: built once a day, a failure kept as none for an hour, the build
     const failed = await bestHome('2026-12-29T10:00:00Z', { home, mdbFails: true });
     await Promise.all(pending);
     assert.equal(failed.asked.length, 6);
-    assert.equal(kept.get('https://best.cache/v3/2026-12-29').headers.get('Cache-Control'), 'max-age=3600');
+    assert.equal(kept.get('https://best.cache/v4/2026-12-29').headers.get('Cache-Control'), 'max-age=3600');
     assert.equal((await bestHome('2026-12-29T10:05:00Z', { home, mdbFails: true })).asked.length, 0); // not again
+  } finally {
+    delete globalThis.caches;
+  }
+});
+
+test('best rows: slower than BEST_WAIT → Home without them, not kept; built on, the next Home has them and is kept', async () => {
+  cacheStub();
+  const pending = [];
+  const home = (e) => worker.fetch(new Request('https://w/home', { headers: tv }), e, { waitUntil: (p) => pending.push(p) });
+  try {
+    let release;
+    const mdbSlow = new Promise((ok) => { release = ok; });
+    const first = await bestHome('2026-12-28T10:00:00Z', { home, mdbSlow });
+    assert.deepEqual([first.best, first.cache], [[], 'no-store']);
+    release();
+    await Promise.all(pending);
+    const next = await bestHome('2026-12-28T10:01:00Z', { home });
+    assert.deepEqual([next.best.length, next.asked.length, next.cache], [2, 0, 'max-age=3600']);
+    // a failed build is no rows for an hour, and Home is kept meanwhile
+    const failed = await bestHome('2026-12-30T10:00:00Z', { home, mdbFails: true });
+    await Promise.all(pending);
+    assert.deepEqual([failed.best, failed.cache], [[], 'max-age=3600']);
   } finally {
     delete globalThis.caches;
   }

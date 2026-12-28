@@ -556,7 +556,7 @@ async function top10Rows(env, ctx, iso) {
 
 // Home's rows of the other services in the country (Settings → Country): what is popular on each this week, from
 // JustWatch (its streaming charts: offer clicks, watchlist adds, seen marks), one request for all of them (3 s at
-// most), each title a TMDB id: its card from the titles index or TMDB (englishCards, 30 asked at most). The rows are
+// most), each title a TMDB id: its card from the titles index or TMDB (englishCards, 20 asked at most). The rows are
 // kept 12 hours at this Cloudflare location; while some cards are still to come (cut by the budget, or TMDB failed)
 // they are built again a minute later (each entry is stored 36 hours with its own freshness inside), until SERVICES_TRIES builds in a row found nothing new (one bad id, or TMDB
 // refusing, must not keep Home uncached for good); an hour of none after JustWatch failed. A miss builds them behind the answer and Home waits SERVICES_WAIT at
@@ -677,10 +677,11 @@ function bestQueries(now) {
 
 // The rows, built once a day at this location (6 TMDB calls, 2 MDBList batches); [] without MDBList. A failure
 // (MDBList's quota used up, TMDB down) is kept as no rows for an hour: Home isn't held up by it again meanwhile.
-async function bestRows(env, ctx, now = Date.now()) {
+async function bestRows(env) {
   if (!env.MDBLIST_API_KEY) return [];
+  const now = Date.now();
   const cache = typeof caches === 'undefined' ? null : caches.default;
-  const key = new Request(`https://best.cache/v3/${new Date(now).toISOString().slice(0, 10)}`);
+  const key = new Request(`https://best.cache/v4/${new Date(now).toISOString().slice(0, 10)}`);
   const hit = await cache?.match(key);
   if (hit) return hit.json();
   let rows;
@@ -692,7 +693,8 @@ async function bestRows(env, ctx, now = Date.now()) {
     rows = [];
     age = 3600;
   }
-  await cache?.put(key, new Response(JSON.stringify(rows), { headers: { 'Cache-Control': `max-age=${age}` } }));
+  await cache?.put(key, new Response(JSON.stringify(rows), { headers: { 'Cache-Control': `max-age=${age}` } }))
+    .catch((e) => console.log('best kept', String(e))); // built is built: Home has them now
   return rows;
 }
 
@@ -704,8 +706,7 @@ async function buildBest(env, now) {
       if (!res.ok) throw new Error(`discover/${type} TMDB ${res.status}`);
       return (await res.json()).results || [];
     }));
-    const seen = new Set();
-    return pages.flat().filter((m) => m.poster_path && !seen.has(m.id) && seen.add(m.id));
+    return [...new Map(pages.flat().filter((m) => m.poster_path).map((m) => [m.id, m])).values()];
   }));
   // at most 80 films (2 rows × 2 pages × 20) and 40 series: one batch each
   const ratings = Object.fromEntries(await Promise.all(['movie', 'tv'].map(async (type) => {
@@ -738,12 +739,12 @@ const BEST_WAIT = 4000; // Home waits this long for a day's first build (it goes
 async function home(request, env, ctx) {
   let rawBytes = 0;
   const country = new URL(request.url).searchParams.get('country') || '';
-  const building = bestRows(env, ctx).catch((e) => (console.log('best', String(e)), null)); // a cache failure
+  const building = bestRows(env).catch((e) => (console.log('best', String(e)), null)); // a cache failure
   ctx?.waitUntil(building); // goes on past BEST_WAIT and a 502 below, and is kept
   const extra = Promise.all([ // beside TMDB's rows; each failing alone (never unhandled: a 502 below doesn't wait)
     top10Rows(env, ctx, country).catch((e) => (console.log('top10', String(e)), null)), // null: Home not kept
     serviceRows(env, ctx, country).catch((e) => (console.log('services', String(e)), { rows: [], done: false })),
-    upTo(building, BEST_WAIT, null)]); // null: still building, Home not kept
+    upTo(building, Number(env.BEST_WAIT) || BEST_WAIT, null)]); // null: still building, Home not kept
   const rows = await Promise.all(HOME_ROWS.map(async ([title, path]) => {
     try {
       const res = await tmdb(env, path);
