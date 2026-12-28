@@ -2,14 +2,11 @@ package local.lampanative;
 
 import static local.lampanative.Net.*;
 
-import android.Manifest;
-import android.content.pm.PackageManager;
-import android.media.AudioRecord;
+import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.View;
 import java.io.IOException;
-import java.net.HttpURLConnection;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CompletableFuture;
@@ -29,11 +26,12 @@ final class VoiceSearch extends Main.Part {
     }
 
     // Voice search (Voice): the remote's voice button held opens Search on top (or uses the open one) and records
-    // until it is let go (Voice.MAX_MS at most). The microphone: adb's pm grant RECORD_AUDIO, or Fire TV's
-    // Settings. Android's own question can't be asked from here: Fire OS closes it at once when the voice button
+    // until it is let go (Voice.MAX_MS at most). The microphone: Lampa Native Mic's (Mic), adb's pm grant
+    // RECORD_AUDIO, or Fire TV's Settings. Android's own question can't be asked from here: Fire OS closes it at once when the voice button
     // asks (seen: six presses, each closed in 30 ms, the button "not working").
-    void listen() {
-        if (m.playback.busyIfAsking() || m.recording || m.restoring) return; // asking: DDD would start over Search
+    // At the press: Search, at once (null: not now); listen(s, …) once the helper is connected (Mic.whenReady).
+    SearchScreen show() {
+        if (m.playback.busyIfAsking() || m.recording || m.restoring) return null; // asking: DDD would start over Search
         m.closeOverlay(); // Search goes over the screen, not under a sheet
         SearchScreen s = m.pageTop != null && m.pageTop.getTag() instanceof SearchScreen o ? o : null;
         if (s == null) {
@@ -42,22 +40,30 @@ final class VoiceSearch extends Main.Part {
             s = new SearchScreen(m);
             s.show();
         }
-        if (m.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            s.say("No microphone");
+        s.say("Starting the microphone…");
+        return s;
+    }
+
+    // held: the button still held once the helper connected; let go before: nothing recorded.
+    void listen(SearchScreen s, boolean held) {
+        if (m.pageTop != s.screen || m.recording) return; // Back meanwhile
+        if (!held) {
+            s.say("Hold the button while you speak");
             s.clear();
-            s.results.addView(m.ux.text("This app may not use the microphone. Allow it in Fire TV's Settings → Applications"
-                + " → Manage Installed Applications → Lampa Native.", 18, 0xff9a9a9a));
             return;
         }
-        AudioRecord r = Mic.open(m);
+        ParcelFileDescriptor r = m.mic.open();
         if (r == null) {
-            s.say("No microphone");
+            s.say(m.mic.why == Mic.MISSING ? "No Lampa Native Mic" : "No microphone");
+            if (m.mic.why == Mic.NONE) return;
+            s.clear();
+            s.results.addView(m.ux.text(m.mic.message(m), 18, 0xff9a9a9a));
             return;
         }
         int ask = s.listening();
         m.recording = true;
         SearchScreen on = s;
-        Mic.record(r, () -> m.recording, level -> m.ui.post(() -> on.level(ask, level)), said -> {
+        m.mic.record(r, () -> m.recording, level -> m.ui.post(() -> on.level(ask, level)), said -> {
             m.recording = false;
             m.ui.post(() -> heard(on, ask, said));
         });
@@ -103,6 +109,7 @@ final class VoiceSearch extends Main.Part {
         s.keys.requestFocus(); // the key pressed goes with the old results: the keyboard meanwhile, the first film after
         s.say(theme.label()); // gray, not a query: a key typed starts from nothing
         s.thinking("Finding…");
+        m.homeLooksUp(); // as a voice press: an old answer asked again, askHome waits for it (≤ 1 s after a "down")
         Future<String> taste = taste();
         m.async(() -> {
             Voice.Answer found = null;
@@ -165,18 +172,12 @@ final class VoiceSearch extends Main.Part {
         return taste = t;
     }
 
+    // Claude Code on the home server; null: the worker's own understanding (none there, or it isn't answering: askHome
+    // fails at once on a fresh "down" and gives an older one 1 s, so one that is off costs at most that)
     String understand(String text, String taste) {
         if (m.homeServer.isEmpty()) return null;
         try {
-            HttpURLConnection c = open("http://" + m.homeServer + "/understand", 25000);
-            // the home network: no answer in 3 s = not there (a computer just woken or busy took over 1.5 s); the
-            // worker's own understanding meanwhile
-            c.setConnectTimeout(3000);
-            byte[] body = Voice.understandBody(text, taste).getBytes(StandardCharsets.UTF_8);
-            String[] auth = Voice.homeAuth(m.token(), body, System.currentTimeMillis());
-            c.setRequestProperty("X-Home-Time", auth[0]);
-            c.setRequestProperty("X-Home-Sig", auth[1]);
-            Answer a = send(c, body, "application/json");
+            Answer a = m.askHome("/understand", Voice.understandBody(text, taste), 25000);
             if (a.code() == 200) return Voice.understood(a.body());
             Log.w(Main.TAG, "voice: Claude Code answered " + a.code());
         } catch (IOException | JSONException e) {

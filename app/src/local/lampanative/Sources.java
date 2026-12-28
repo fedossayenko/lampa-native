@@ -42,12 +42,21 @@ final class Sources {
 
     // season 0 = a film. langs: "RU,UA", "" = every language.
     static String url(String imdb, int season, int episode, String langs, int from) {
-        return Home.worker + path(imdb, season, episode, langs, from);
+        return url(imdb, season, episode, langs, from, "");
+    }
+
+    // more: what else the query says ("&heard=…": Kids.query)
+    static String url(String imdb, int season, int episode, String langs, int from, String more) {
+        return Home.worker + path(imdb, season, episode, langs, from, more);
     }
 
     static String path(String imdb, int season, int episode, String langs, int from) {
+        return path(imdb, season, episode, langs, from, "");
+    }
+
+    static String path(String imdb, int season, int episode, String langs, int from, String more) {
         String what = season > 0 ? "series/" + imdb + "/" + season + "/" + episode : "movie/" + imdb;
-        return "/streams/" + what + "?lang=" + langs + (from > 0 ? "&from=" + from : "");
+        return "/streams/" + what + "?lang=" + langs + (from > 0 ? "&from=" + from : "") + more;
     }
 
     // The row a source list focuses: the release asked for (Continue: the one last played), else the first.
@@ -232,10 +241,10 @@ final class Sources {
     }
 
     // ▶ Play's release (Settings → Play picks: Best cached): the first cached one, the list being biggest first; never
-    // a whole disc or a cinema master (DDD can't play them), nor one /play refused this run (refused: refusal keys,
+    // a whole disc or a cinema master (DDD can't play them) or a bootleg (picked), nor one /play refused this run (refused: refusal keys,
     // Playback.discs). null: none cached.
     static Source best(List<Source> streams, Set<String> refused) {
-        for (Source s : streams) if (s.cached() == 1 && plays(s) && !refused(s, refused)) return s;
+        for (Source s : streams) if (s.cached() == 1 && picked(s) && !refused(s, refused)) return s;
         return null;
     }
 
@@ -270,13 +279,19 @@ final class Sources {
     // Continue's autoplay: the release remembered, unless it can't play (a master tried once isn't tried again), nor
     // the file /play refused (a season pack's .m2ts episode beside .mkv ones: the list stays to pick another)
     static boolean autoplays(Source s, boolean autoplay, String prefer, Set<String> refused) {
-        return autoplay && plays(s) && s.hash().equals(prefer) && !refused(s, refused);
+        return autoplay && picked(s) && s.hash().equals(prefer) && !refused(s, refused);
     }
 
     // Not a whole disc nor a cinema master (DCP, ProRes), nor 3D (both eyes in one frame): the worker's badges for what
     // the stick can't play.
     static boolean plays(Source s) {
         return !s.badges().contains("Disc") && !s.badges().contains("Cinema") && !s.badges().contains("3D");
+    }
+
+    // What is picked for someone (▶ Play, autoplay, Kids): one that plays, not a bootleg (filmed in a cinema, a telecine,
+    // a screener): it plays, but nobody wants it picked for them; listed, it can still be chosen (its tracks read too).
+    static boolean picked(Source s) {
+        return plays(s) && !s.badges().contains("Bootleg");
     }
 
     private static final List<String> PICTURE = List.of("4K", "1080p", "720p", "DV", "HDR", "HDR10+", "REMUX");

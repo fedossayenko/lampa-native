@@ -164,7 +164,8 @@ final class KidsScreen extends Main.Part {
             } catch (Exception e) {
                 // asked again below
             }
-            return Kids.find(langs, prefer, m.playback.discs, (lang, from) -> m.sourcesScreen.page(f.imdb(), season, episode, lang, from));
+            return Kids.find(langs, prefer, m.playback.discs, (lang, from) -> m.sourcesScreen.page(f.imdb(), season, episode, lang, from,
+                Kids.query(lang, prefer, m.playback.discs)));
         }, got -> {
             m.playback.answered();
             if (level != m.pageTop) return; // left meanwhile

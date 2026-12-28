@@ -8,15 +8,19 @@
     <!-- minSdk lives here (not only in aapt2's flags) so Android Lint checks API levels against the stick. -->
     <uses-sdk android:minSdkVersion="30" />
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Voice search: the remote's microphone while its voice button is held (adb shell pm grant local.lampanative
-         android.permission.RECORD_AUDIO grants it ahead, else Android asks at the first press). -->
-    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Voice search: the remote's microphone while its voice button is held, recorded by Lampa Native Mic (mic/:
+         RECORD_AUDIO is there, never here, because Fire OS revokes it daily and a revoke kills the app; Mic.java).
+         Only apps signed like this one may bind it; queries: Android 11 hides other packages from targetSdk 30. -->
+    <permission android:name="local.lampanative.MIC" android:protectionLevel="signature" />
+    <uses-permission android:name="local.lampanative.MIC" />
+    <queries>
+        <package android:name="local.lampanative.mic" />
+    </queries>
     <!-- Settings → Update hands the downloaded APK to the installer; Android asks once to allow it for this app. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- A TV app driven by the remote: no touchscreen; leanback optional because Fire OS doesn't declare it. -->
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.software.leanback" android:required="false" />
-    <uses-feature android:name="android.hardware.microphone" android:required="false" /> <!-- voice: the remote's -->
 
     <application
         android:label="Lampa Native"

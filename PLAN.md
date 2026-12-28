@@ -62,7 +62,7 @@ keeps only the posters on the screen (to measure). Background (DDD playing) matt
    (free plan: 10 ms per request; trimming JSON is far below that).
 6. **AOT-compile after install** (`cmd package compile -m speed -f <pkg>`) so there is no JIT warm-up CPU.
    Measure against the default.
-7. **One process, no services, no timers.** Sync with CUB only on events (leaving the player, bookmarking).
+7. **One process, no services, no timers** (one exception since 2026-12-28: the mic helper `local.lampanative.mic`, its own uid, so Fire OS's daily RECORD_AUDIO revoke kills it, not the app). Sync with CUB only on events (leaving the player, bookmarking).
 8. **A poster carries at most one badge a corner** (user ask 2026-11-01). A card is 150 dp, about a tenth of the
    screen's width; 15 sp is the smallest text read from the sofa, so a fourth badge would cover the picture. Top left:
    New · S3 E5, else a voice match's %, else your grade (Lampa's tag); top right: a started film's time left; bottom
@@ -732,6 +732,27 @@ shaping; custom-drawn rows would only save Java heap, which is 3–6 MB (log row
       second press asks for another link (and a second row, which took the first one's reports). Loki S1E1 12-25 was not
       one (5.7 s after an answer).
     - Not done: stall reporting (item 5) needs counting in DDD's buffering, not a small change.
+
+16. **After the research of 2026-12-28 part 3** (docs/research-2026-12-28-part3.md), built 2026-12-28:
+    - **Mic helper** (item 1): Fire OS's fosservices AudioRecordPermissionEnforcer revokes RECORD_AUDIO from every
+      sideloaded app at each sync and Android kills it (exit-info: daily at one time of day, twice on
+      screen). RECORD_AUDIO moved to `app/mic` (`local.lampanative.mic`, a service behind a signature permission that
+      writes the audio into a pipe); `tools/install.sh` installs both, grant-mic.sh re-grants the helper.
+    - **Home server asked once** (item 3): `Main.homeLooksUp` in the background ("up" kept 3 min, "down" 30 s,
+      `Voice.homeOld`), asked again when old at the start, back from DDD, a film page, the ≡ sheet and a voice or theme
+      press (`askHome` waits for a check under way); down: no "Previously", DDD's normal player, voice and notes fail at once
+      while it is fresh, and after 1 s connecting once older (5 s while up or not asked); `askHome`'s own connection is
+      the answer otherwise. The mic helper is bound at the first voice press, not on every screen.
+    - **Where a play came from** (item 4): `&via=` (home:<row>, search, voice, history, film:more, …) and `&opened=`
+      (app start → first play) → play_log.via / opened.
+    - **Health** (items 5, 8): health.sql, each scheduled job, /play, TorBox and addon failures; in GET /plays. Home's
+      orange line when TorBox's plan ends in ≤ 7 days. A test fails above 30 of the hourly run's 32 subrequests.
+    - **Kids picks** (item 7): never a bootleg (the worker's "Bootleg" badge: TELECINE/CAM/TS/screener in the torrent's
+      or the file's name; ▶ Play and autoplay skip it too); one page read, with the worker's best of the rest (`&heard`, `&prefer`, `&not`: none /play refused this run); the rest (from=6) read once only after a refusal; a release with the kids' language track, else one whose
+      tracks aren't known, before one known to have none in it. No 1080p-over-4K rule (no evidence remuxes fail).
+    - Not built: item 6 (next season, same team): the log's two season changes wouldn't have been fixed by it.
+    - DDD (branch sleep-timer): screen kept on only while playing; Sleep timer (End of episode, 30/60/90 min);
+      `stop_after_item`; Down on the next-episode card = Stop here.
 
 ## Needs from you
 

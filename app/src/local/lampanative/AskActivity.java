@@ -2,17 +2,15 @@ package local.lampanative;
 
 import static local.lampanative.Net.*;
 
-import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.media.AudioRecord;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
 import android.os.Process;
 import android.util.Log;
 import android.view.Gravity;
@@ -51,6 +49,7 @@ public class AskActivity extends Activity {
     private AtomicBoolean held = new AtomicBoolean(); // this recording's: the voice button still held (one each, so a
                                                       // press right after a let-go never steers the one ending)
     private boolean taken; // this press of it has recorded already (it repeats while held)
+    private final Mic mic = new Mic(); // bound at a voice press until Mic.IDLE_MS after it, or onStop
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -78,6 +77,7 @@ public class AskActivity extends Activity {
     @Override
     protected void onStop() {
         held.set(false);
+        mic.unbind();
         heard++; // what was being said isn't sent
         if (!isChangingConfigurations()) finish();
         super.onStop();
@@ -186,19 +186,15 @@ public class AskActivity extends Activity {
 
     private void hear() {
         if (held.get()) return;
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            hint.setText("This app may not use the microphone: allow it in Fire TV's Settings");
-            return;
-        }
-        AudioRecord r = Mic.open(this);
+        ParcelFileDescriptor r = mic.open();
         if (r == null) {
-            hint.setText("No microphone");
+            hint.setText(mic.message(this));
             return;
         }
         int at = ++heard;
         AtomicBoolean on = held = new AtomicBoolean(true);
         hint.setText(Voice.meter(0));
-        Mic.record(r, on::get, level -> UI.post(() -> {
+        mic.record(r, on::get, level -> UI.post(() -> {
             if (at == heard && on.get()) hint.setText(Voice.meter(level));
         }), pcm -> {
             on.set(false);
@@ -273,7 +269,11 @@ public class AskActivity extends Activity {
         // a repeat too: the button that opened the panel may still be held
         if (!taken) {
             taken = true;
-            hear();
+            hint.setText("Starting the microphone…");
+            mic.whenReady(this, () -> { // the helper connecting: heard once it is, if still held
+                if (taken) hear();
+                else hint.setText("Hold the button while you speak");
+            });
         }
         return true;
     }

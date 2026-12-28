@@ -1,12 +1,14 @@
 #!/system/bin/sh
-# Magisk boot script (/data/adb/service.d/, 755): keeps Lampa Native's microphone granted on a rooted Fire TV stick.
+# Magisk boot script (/data/adb/service.d/, 755): keeps Lampa Native's microphone (its helper app Lampa Native Mic,
+# local.lampanative.mic) granted on a rooted Fire TV stick.
 # Cause: Fire OS (AudioRecordPermissionEnforcer in fosservices.jar) revokes RECORD_AUDIO from every app that is not a
 # system app or an Appstore app on Amazon's allowlist, at every boot and at each daily Arcus config sync
 # (RecordAudioPermissionRevoked; seen 2026-11-01 and again 2026-11-23, when a boot-only grant had been undone). Nothing
 # on the stick can add us to that list, so this watches the system's own "revoked" log line and grants again at once.
-# STOPGAP: the root fix would be to make the app a system app (Magisk module); this only undoes the revoke.
+# The revoke kills the process it revokes from: the helper, since Lampa Native itself no longer asks (Mic.java), so
+# this only keeps voice working, no app dies on screen. Without root: pm grant again after each revoke.
 # Every boot, revoke and grant is logged in /data/adb/grant-mic.log; voice search says "No microphone" if it fails.
-P=local.lampanative
+P=local.lampanative.mic
 PERM=android.permission.RECORD_AUDIO
 LOG=/data/adb/grant-mic.log
 log() { echo "$(date '+%F %T') $*" >> "$LOG"; }

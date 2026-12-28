@@ -304,14 +304,18 @@ async function refreshTitles(env, language) {
   const calls = TITLE_LISTS.flatMap(([path, query, pages]) =>
     Array.from({ length: pages }, (_, i) => [path, `${query}&page=${i + 1}`]));
   const found = new Map();
+  const failed = []; // one page less until tomorrow; thrown after the writes (failedJob)
   await Promise.all(calls.map(async ([path, query]) => {
     try {
       const res = await tmdb(env, path, query, language);
-      if (!res.ok) return;
+      if (!res.ok) {
+        failed.push(`${path} TMDB ${res.status}`);
+        return;
+      }
       const type = path.includes('tv') ? 'tv' : 'movie';
       for (const m of (await res.json()).results || []) if (m.poster_path) found.set(`${type}:${m.id}`, { type, m });
-    } catch {
-      // one page less until tomorrow
+    } catch (e) {
+      failed.push(`${path}: ${e?.message ?? e}`);
     }
   }));
   const rows = [...found.values()];
@@ -319,7 +323,7 @@ async function refreshTitles(env, language) {
     await env.DB.prepare(`UPDATE titles SET ru = j.value->>'ru' FROM json_each(?) AS j
       WHERE titles.type = j.value->>'type' AND titles.id = j.value->>'id'`)
       .bind(JSON.stringify(rows.map(({ type, m }) => ({ type, id: m.id, ru: words(m.title || m.name) })))).run();
-    return;
+    return failedJob(failed);
   }
   const now = Date.now();
   await env.DB.prepare(`INSERT INTO titles (type, id, card, votes, seen, en)
@@ -331,6 +335,7 @@ async function refreshTitles(env, language) {
     .run();
   await env.DB.prepare('DELETE FROM titles WHERE seen < ?').bind(now - 30 * 86400e3).run(); // off every list a month
   if (language === 'en-US') await purgeOld(env, now); // once a day, not with the Russian run too
+  failedJob(failed);
 }
 
 // What nothing reads any more, once a day (with the English index): each of these tables only grew. Days kept: skip
@@ -933,8 +938,10 @@ async function refreshFollows(env, now) {
   await env.DB.prepare('UPDATE follows SET t = ?1 WHERE person IN (SELECT value FROM json_each(?2))')
     .bind(now, JSON.stringify(due)).run();
   const today = new Date(now).toISOString().slice(0, 10);
+  const failed = []; // a person gone from TMDB (404) isn't a failure of the job
   const got = new Map((await Promise.all(due.map((id) => tmdb(env, `person/${id}`, '&append_to_response=combined_credits')
-    .then((res) => (res.ok ? res.json() : null)).then((p) => p && [id, p]).catch(() => null)))).filter(Boolean));
+    .then((res) => (res.ok ? res.json() : (res.status !== 404 && failed.push(`person ${id} TMDB ${res.status}`), null)))
+    .then((p) => p && [id, p]).catch((e) => (failed.push(`person ${id}: ${e?.message ?? e}`), null))))).filter(Boolean));
   // by the id asked (TMDB may answer a merged person's own); 4 D1 queries in all (the free plan: 50 a run)
   const rows = (await env.DB.prepare('SELECT who, person, known FROM follows WHERE person IN (SELECT value FROM json_each(?))')
     .bind(JSON.stringify([...got.keys()])).all()).results;
@@ -962,6 +969,7 @@ async function refreshFollows(env, now) {
         FROM json_each(?) u WHERE follows.who = u.value->>'who' AND follows.person = u.value->>'person'`)
       .bind(JSON.stringify(updates)).run();
   }
+  failedJob(failed);
 }
 
 // The genres /discover/<slug> takes: [TMDB's film genre id, its series genre id or a keyword]. TMDB keeps films' and
@@ -1016,6 +1024,7 @@ async function torboxAccount(request, env) {
   try {
     const [me, list] = await Promise.all([torboxApi(env, '../user/me'), torboxApi(env, 'mylist?bypass_cache=true')]);
     if (!me.data) throw new Error('no account');
+    await keepPlan(env, me.data);
     return new Response(JSON.stringify({ plan: PLANS[me.data.plan] || String(me.data.plan), torrents: (list.data || []).length }), {
       headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...corsHeaders(request) },
     });
@@ -1281,7 +1290,8 @@ async function introJobs(request, env) {
 // rows come first (5 fit on the stick's screen, measured; +1 half seen); the app asks from=FIRST for the rest. from=0 checks
 // TorBox's cache for all the rows in one call (kept a minute at the edge for from=FIRST: checkedOnTorBox): best (when
 // none of the first FIRST is a cached one that plays) is the biggest cached one that plays among the rest, a row as theirs:
-// ▶ Play's pick, and Kids', see it.
+// ▶ Play's pick sees it. Kids' Play (&heard=<lang>[&prefer=<hash>][&not=<hash>/<fileIdx>,…], from=0 only) reads no more
+// pages unless /play refused one: its best comes always, chosen as Kids.pick would among the rest not refused (&not).
 // cached: 1 yes, 0 no, -1 unknown (no TORBOX_API_KEY secret, or TorBox down). audio: its tracks when read before
 // (GET /audio), else null. maxvol: its tracks as MaxVol has them (maxvolAudio) when its own aren't read, else null (the
 // app shows the file's when it has them).
@@ -1345,6 +1355,15 @@ const STEREO_NEAR = 40;
 const THREE_D = /(?<![a-z0-9])3[dд](?![a-zа-я0-9])/i;
 const is3D = (text) => STEREO.test(text) || STEREO_TAG.test(text) || STEREO_MAYBE.some((re) => [...text.matchAll(re)]
   .some((m) => THREE_D.test(text.slice(Math.max(0, m.index - STEREO_NEAR), m.index + m[0].length + STEREO_NEAR))));
+// Bootlegs: filmed in a cinema, or from a print or a screener before the release. They play, but nobody wants one picked
+// for them (▶ Play, autoplay, Kids mode: its first pick was a TELECINE .avi): badged "Bootleg", the app passes
+// over it. Both names are read (a "Film 2026 TELESYNC" torrent may hold "Film.2026.mkv"); the short tags only in capitals
+// and as words ("Cam", "Ts" are in titles); a video extension is cut from the file's name only (an MPEG-TS .ts plays),
+// never from the torrent's ("Film.2026.1080p.TS" is one).
+const BOOTLEG = /tele-?(cine|sync)|cam-?rip|\bhd-?(cam|ts|tc|scr)\b|screener|\b(dvd|bd)-?scr\b/i;
+const BOOTLEG_TAG = /\b(CAM|TS|TC|SCR)\b/;
+const isBootleg = (name, filename) => [name, String(filename || '').replace(/\.(mkv|mp4|avi|webm|mov|ts|m2ts)$/i, '')]
+  .some((t) => BOOTLEG.test(t) || BOOTLEG_TAG.test(t));
 const unplayable = (text, bytes, filename) => isCinema(text, bytes, filename) || isDisc(text, bytes, filename) || is3D(text);
 
 // Torrentio marks audio languages with country flags (🇬🇧 for English); no flags = an English release.
@@ -1378,8 +1397,8 @@ async function checkedOnTorBox(env, ctx, key, hashes, from) {
 async function cachedOnTorBox(env, hashes) {
   if (!env.TORBOX_API_KEY || !hashes.length) return null;
   try {
-    const res = await fetch(`https://${TORBOX_HOST}/v1/api/torrents/checkcached?hash=${hashes.join(',')}` +
-      '&format=list&list_files=false', { headers: { Authorization: `Bearer ${env.TORBOX_API_KEY}` }, ...within() }); // not in the URL
+    const res = await torboxFetch(env, `https://${TORBOX_HOST}/v1/api/torrents/checkcached?hash=${hashes.join(',')}` +
+      '&format=list&list_files=false', within()); // the key in a header, not in the URL
     if (!res.ok) return null;
     return new Set(((await res.json()).data || []).map((t) => String(t.hash).toLowerCase()));
   } catch {
@@ -1606,6 +1625,7 @@ async function sources(request, env, ctx, kind, imdb, season, episode) {
       list = (await res.json()).streams || [];
     } catch (e) {
       console.log('addon', kind, String(e)); // wrangler tail: its status (429: rate-limited) or the parse error
+      await health(env, 'addon', e);
       return corsError(request, 'The streams addon is unavailable.', 502); // the app then asks it itself (/addon)
     }
   }
@@ -1630,7 +1650,7 @@ async function sources(request, env, ctx, kind, imdb, season, episode) {
     const whole = !cinema && isDisc(release, bytes, filename);
     const stereo = !cinema && !whole && is3D(release);
     const disc = cinema || whole || stereo; // sorted last: none of them plays here
-    const badges = [cinema ? 'Cinema' : whole ? 'Disc' : stereo ? '3D' : null, ...BADGES.map((group) => group.find(([, re]) => re.test(text))?.[0])]
+    const badges = [cinema ? 'Cinema' : whole ? 'Disc' : stereo ? '3D' : null, isBootleg(lines[0], filename) ? 'Bootleg' : null, ...BADGES.map((group) => group.find(([, re]) => re.test(text))?.[0])]
       .filter(Boolean);
     all.push({
       bytes,
@@ -1670,8 +1690,21 @@ async function sources(request, env, ctx, kind, imdb, season, episode) {
     `torbox/${kind}/${imdb}/${season || 0}/${episode || 0}?lang=${params.get('lang') || ''}`), hashes, from);
   const heard = (hash) => [audioOf.get(hash) ?? null, audioOf.get(hash)?.length ? null : maxvol[hash] ?? null];
   for (const row of batch) row.push(cached ? Number(cached.has(row[0])) : -1, ...heard(row[0]));
-  const plays = ({ row, disc }) => !disc && cached?.has(row[0]);
-  const found = !from && !shown.slice(0, FIRST).some(plays) && shown.slice(FIRST).find(plays); // biggest first
+  const plays = ({ row, disc }) => !disc && !row[3].includes('Bootleg') && cached?.has(row[0]);
+  // &not=<hash>/<fileIdx>,… (repeated or a comma list): what /play refused this run (Kids' Play), never its best
+  const not = new Set(params.getAll('not').flatMap((v) => v.split(',')));
+  const rest = from ? [] : shown.slice(FIRST).filter((r) => plays(r) && !not.has(`${r.row[0]}/${r.row[1]}`)); // biggest first
+  // Kids' Play (&heard=<lang>, &prefer=<the release last played>) reads only this page, so its best comes whether or not
+  // a row here plays: the one last played, else the biggest heard in lang, else one whose tracks aren't known, else the
+  // biggest (Kids.pick's order; the tracks as the app reads them: the file's, else MaxVol's)
+  const lang = params.get('heard');
+  const tracksOf = ({ row }) => {
+    const [read, mv] = heard(row[0]);
+    return (read?.length ? read : mv || []).map((t) => t?.[0]).filter(Boolean);
+  };
+  const found = lang ? rest.find(({ row }) => row[0] === params.get('prefer')) || rest.find((r) => tracksOf(r).includes(lang))
+      || rest.find((r) => !tracksOf(r).length) || rest[0]
+    : !shown.slice(0, FIRST).some(plays) && rest[0];
   const best = found && [...found.row, 1, ...heard(found.row[0])];
   return new Response(JSON.stringify({
     streams: batch,
@@ -1718,8 +1751,21 @@ async function accountTorrents(env) {
   return list.data;
 }
 
+// Every call to TorBox's API: one it refused (401, 429: too many) or that failed is counted in health (health.sql)
+async function torboxFetch(env, url, init = {}) {
+  let res;
+  try {
+    res = await fetch(url, { ...init, headers: { ...init.headers, Authorization: `Bearer ${env.TORBOX_API_KEY}` } });
+  } catch (e) {
+    await health(env, 'torbox', e);
+    throw e;
+  }
+  if (!res.ok) await health(env, 'torbox', `${res.status} ${new URL(url).pathname.split('/').pop()}`);
+  return res;
+}
+
 async function torboxApi(env, path, init = {}) {
-  const res = await fetch(TORBOX_API + path, { ...within(10000), ...init, headers: { ...init.headers, Authorization: `Bearer ${env.TORBOX_API_KEY}` } });
+  const res = await torboxFetch(env, TORBOX_API + path, { ...within(10000), ...init });
   if (!res.ok && res.status >= 500) throw new Error(`TorBox ${res.status}`);
   return res.json();
 }
@@ -1798,8 +1844,11 @@ async function linkIn(env, id, fileIdx, name) {
 }
 
 // The play log (plays.sql): a row for each film or episode Play started, with what the app says it is (&card=tv_1399
-// &title=<its name>&s=1&e=5, an older app sends none: the first report brings the card); not a probe's.
+// &title=<its name>&s=1&e=5, an older app sends none: the first report brings the card), where it was played from
+// (&via=home:<row>, search, history, film:more…) and, the first play since the app started, how long after (&opened=<s>);
+// not a probe's.
 const PLAY_TITLE_MAX = 200;
+const PLAY_VIA_MAX = 100;
 function playRow(q, hash, got, start) {
   const tl = q.get('tl') || '';
   if (!/^\d{1,10}$/.test(tl) || q.has('probe')) return null;
@@ -1807,7 +1856,7 @@ function playRow(q, hash, got, start) {
   const n = (k) => (/^\d{1,4}$/.test(q.get(k) || '') && Number(q.get(k)) > 0 ? Number(q.get(k)) : null);
   return [Date.now(), tl, card, (q.get('title') || '').slice(0, PLAY_TITLE_MAX) || null, n('s'), n('e'), hash,
     got.release.slice(0, 300) || null, String(got.file.short_name || got.file.name || '').split('/').pop().slice(0, 300) || null,
-    start];
+    start, (q.get('via') || '').slice(0, PLAY_VIA_MAX) || null, /^\d{1,7}$/.test(q.get('opened') || '') ? Number(q.get('opened')) : null];
 }
 
 async function play(request, env, ctx, hash) {
@@ -1830,7 +1879,10 @@ async function play(request, env, ctx, hash) {
     if (got.disc && !got.files.some((x) => VIDEO.test(String(x.name)) && !DISC_FILE.test(String(x.name)) && !isSample(x))) {
       await env.DB?.prepare('INSERT OR REPLACE INTO discs (hash, t) VALUES (?, ?)').bind(hash, Date.now()).run().catch(() => {});
     }
-    if (got.error) return corsError(request, got.error, got.status);
+    if (got.error) {
+      await health(env, 'play', got.error);
+      return corsError(request, got.error, got.status);
+    }
     if (got.progress !== undefined) {
       return new Response(JSON.stringify({ progress: got.progress }), {
         status: 202, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...corsHeaders(request) },
@@ -1848,8 +1900,8 @@ async function play(request, env, ctx, hash) {
     // DDD's start: the point as Timeline.startMs reads it, or the app's own (&from=<s>: Resume at … near the end)
     const from = /^\d{1,6}$/.test(q.get('from') || '') ? Number(q.get('from')) : null;
     const row = env.DB && !kids && playRow(q, hash, got, from ?? (point.time > 10 && point.percent < 90 ? point.time : 0));
-    const logged = row ? env.DB.prepare(`INSERT INTO play_log (t, tl, card, title, season, episode, hash, release, file, start)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(...row).run().catch(() => {}) : null; // no log beats no film
+    const logged = row ? env.DB.prepare(`INSERT INTO play_log (t, tl, card, title, season, episode, hash, release, file, start,
+      via, opened) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(...row).run().catch(() => {}) : null; // no log beats no film
     const playlist = q.has('series')
       ? await episodesFrom(request, env, ctx, got.id, got.files, got.file, q.get('series'), got.link, q.has('probe'), kids) : [];
     await logged;
@@ -1859,7 +1911,8 @@ async function play(request, env, ctx, hash) {
       : { url: got.link, ...point, ...(q.has('ask') ? { stream: `${got.id}/${got.file.id}` } : {}) }), {
       headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...corsHeaders(request) },
     });
-  } catch {
+  } catch (e) {
+    await health(env, 'play', e);
     return corsError(request, 'TorBox unavailable.', 502);
   }
 }
@@ -1937,13 +1990,16 @@ async function dropProbeAdds(env, now) {
   // one subrequest for the account's list: a row whose torrent already left it (deleted by hand, /torbox/drop, expired)
   // is done, so it never blocks the queue (DROPS - 1 deletes beside it)
   const have = new Set((await accountTorrents(env)).map((t) => t.id));
+  const failed = [];
   const done = await Promise.all(results.map(({ id }) => !have.has(id) || torboxApi(env, 'controltorrent', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ torrent_id: id, operation: 'delete' }),
-  }).then((a) => a?.success === true, () => false)));
+  }).then((a) => a?.success === true || (failed.push(`delete ${id}: ${a?.detail || 'refused'}`), false),
+    (e) => (failed.push(`delete ${id}: ${e?.message ?? e}`), false))));
   for (const [i, { hash }] of results.entries()) {
     if (done[i]) await env.DB.prepare('DELETE FROM added WHERE hash = ?').bind(hash).run();
   }
+  failedJob(failed);
 }
 
 // MaxVol (jr.maxvol.pro, a Jacred of Russian trackers: what Lampa's torbox plugin searches) lists TorrServer's ffprobe
@@ -2724,14 +2780,17 @@ async function logReport(env, r, end, now) {
 }
 
 // GET /plays?n=50 (the stick's token) -> {plays: [{t, tl, card, title, season, episode, hash, release, file, start, time,
-// duration, percent, updated, end_by, audio, lang, sub, speed, error}, ...]}: the play log, newest first (n: 1-500), for reading why plays stop early.
+// duration, percent, updated, end_by, audio, lang, sub, speed, error, via, opened}, ...], health: [{name, ok, failed,
+// error, errors, note}, ...]}: the play log, newest first (n: 1-500), for reading why plays stop early and which row leads
+// to one, and the health table (health.sql).
 // Not the app's (its fields may be null).
 async function playsPage(request, env) {
   if (!isStick(request, env)) return corsError(request, 'Forbidden.', 403);
   if (!env.DB) return corsError(request, 'No database.', 503);
   const n = Math.max(1, Math.min(500, Number(new URL(request.url).searchParams.get('n')) || 50));
-  const { results } = await env.DB.prepare('SELECT * FROM play_log ORDER BY t DESC, id DESC LIMIT ?').bind(n).all();
-  return new Response(JSON.stringify({ plays: results }), {
+  const [{ results }, rows] = await Promise.all([env.DB.prepare('SELECT * FROM play_log ORDER BY t DESC, id DESC LIMIT ?').bind(n).all(),
+    env.DB.prepare('SELECT * FROM health ORDER BY name').all().catch(() => ({ results: [] }))]); // no table: a missed setup.sh
+  return new Response(JSON.stringify({ plays: results, health: rows.results }), {
     headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
   });
 }
@@ -2920,10 +2979,12 @@ async function freshOut(env, list, langs = ['RU', 'UA']) {
 const UHD_LISTS = [['movie', 3], ['tv', 2]]; // [CUB's category, pages of 20]
 async function refreshUhd(env, now) {
   const got = [];
+  const failed = []; // CUB down: the cards still asked for the ones without; thrown after (failedJob)
   for (const [cat, pages] of UHD_LISTS) {
     for (let p = 1; p <= pages; p++) {
       const json = await fetch(`https://tmdb.cub.best/?cat=${cat}&sort=latest&uhd=true&page=${p}`, within())
-        .then((res) => (res.ok ? res.json() : null)).catch(() => null);
+        .then((res) => (res.ok ? res.json() : (failed.push(`CUB ${cat} page ${p}: ${res.status}`), null)))
+        .catch((e) => (failed.push(`CUB ${cat} page ${p}: ${e?.message ?? e}`), null));
       (json?.results || []).forEach((c, i) => {
         if (c?.id && (Number(c.vote_count) >= 100 || Number(c.imdb_rating) >= 7)) got.push({ type: cat, id: Number(c.id), pos: (p - 1) * 20 + i });
       });
@@ -2932,12 +2993,13 @@ async function refreshUhd(env, now) {
   const rows = (await env.DB.prepare('SELECT type, id, card IS NULL AS bare FROM uhd').all()).results;
   const have = new Set(rows.map((r) => `${r.type}:${r.id}`));
   const want = [...got.filter((x) => !have.has(`${x.type}:${x.id}`)), ...rows.filter((r) => r.bare)]; // no English card yet
-  if (!want.length) return;
+  if (!want.length) return failedJob(failed);
   const cards = await englishCards(env, want.map((x) => [x.type, Number(x.id)]), want.map(() => null), 30);
   await env.DB.prepare(`INSERT INTO uhd (type, id, t, pos, card) SELECT value->>'type', value->>'id', ?, value->>'pos',
       value->>'card' FROM json_each(?) WHERE true ON CONFLICT (type, id) DO UPDATE SET card = COALESCE(uhd.card, excluded.card)`)
     .bind(now, JSON.stringify(want.map((x, i) => ({ type: x.type, id: Number(x.id), pos: x.pos ?? 0,
       card: cards[i] ? JSON.stringify(cards[i]) : null })))).run();
+  failedJob(failed);
 }
 
 // For you (grades-patch.js's, made here: TMDB's recommendations of 240+ graded films are more than the 50
@@ -3114,19 +3176,20 @@ async function refreshForYou(env) {
     else if (r.name == null || r.kids == null) nameless.push(k);
   }
   const due = [...stale, ...nameless.slice(0, NAMELESS)].slice(0, RECS_FETCH);
+  const failed = []; // TMDB failing: kept as they were, asked next hour; thrown after the writes (failedJob)
   const got = (await Promise.all(due.map((k) => {
     const [type, id] = k.split('_');
     // the film's details with its recommendations and its ratings appended: one subrequest, its English name (Lampa's
     // card in the grade is in CUB's language) and whether it is a kids' title
     return tmdb(env, `${type}/${id}`, `&append_to_response=recommendations,${type === 'tv' ? 'content_ratings' : 'release_dates'}`)
       // gone from TMDB: kept as it was, nameless, for the week (else asked again every hour)
-      .then((res) => (res.ok ? res.json() : res.status === 404 ? { gone: true } : null))
+      .then((res) => (res.ok ? res.json() : res.status === 404 ? { gone: true } : (failed.push(`${k} TMDB ${res.status}`), null)))
       .then((j) => j?.gone ? { key: k, t: now, name: '', list: have.get(k)?.list || '[]', kids: have.get(k)?.kids ?? 0 } : j && {
         key: k, t: now, name: j.title || j.name || '', kids: kidsTitle(j, type) ? 1 : 0,
         list: JSON.stringify((j.recommendations?.results || []).filter((m) => m.id).map((m) => [type, m.id, m.vote_count || 0,
           Math.round((m.vote_average || 0) * 10), (m.genre_ids || []).includes(16) ? 1 : 0, (m.genre_ids || [])[0] || 0,
           m.release_date || m.first_air_date || ''])),
-      }).catch(() => null);
+      }).catch((e) => (failed.push(`${k}: ${e?.message ?? e}`), null));
   }))).filter(Boolean);
   if (got.length) {
     await env.DB.prepare(`INSERT INTO recs (key, list, t, name, kids) SELECT value->>'key', value->>'list', value->>'t', value->>'name',
@@ -3173,11 +3236,13 @@ async function refreshForYou(env) {
   }
   // the kids' For you: their grades (above) and plays; cartoons welcome; [id, type] only, /kids/home has the cards
   for (const k of played) if (isKids(k)) kidsSeeds.set(k, lessons.dropped.has(k) ? -1 : 1);
-  if (!whos.length) return;
-  const { top } = rankRecs(kidsSeeds, lists, (key, x) => gradedAnywhere(key) || lessons.dropped.has(key) || notOut(x));
-  await env.DB.prepare(`INSERT INTO foryou (who, cards, t, why) VALUES (?, ?, ?, '{}')
-    ON CONFLICT (who) DO UPDATE SET cards = excluded.cards, t = excluded.t`)
-    .bind(KIDS_WHO, JSON.stringify(top.slice(0, KIDS_PICKS).map((k) => [Number(k.split('_')[1]), k.split('_')[0]])), now).run();
+  if (whos.length) {
+    const { top } = rankRecs(kidsSeeds, lists, (key, x) => gradedAnywhere(key) || lessons.dropped.has(key) || notOut(x));
+    await env.DB.prepare(`INSERT INTO foryou (who, cards, t, why) VALUES (?, ?, ?, '{}')
+      ON CONFLICT (who) DO UPDATE SET cards = excluded.cards, t = excluded.t`)
+      .bind(KIDS_WHO, JSON.stringify(top.slice(0, KIDS_PICKS).map((k) => [Number(k.split('_')[1]), k.split('_')[0]])), now).run();
+  }
+  failedJob(failed);
 }
 
 // The curator (research-2026-12-28, "Suggestions"): Home rows chosen for one account from candidates the worker already
@@ -3370,6 +3435,7 @@ async function refreshCurated(env, now) {
     env.DB.prepare('SELECT who, card, mark FROM marks').all().then((r) => r.results)]);
   const budget = { left: CURATE_FETCH };
   const night = new Date(now).getUTCHours() === CURATE_HOUR;
+  const none = []; // the accounts the model gave no rows: thrown after the loop, so job() records the failure
   for (const a of accounts) {
     // the whole rebuild (pool, Because you loved, the model) once a night, or until its rows are made: the
     // other hours' runs would spend the 10 ms of CPU and TMDB's cards on the same answer
@@ -3431,13 +3497,14 @@ async function refreshCurated(env, now) {
       const said = await askModel(env, CURATE_PROMPT, `${tasteLines(g, (k) => !isKids(k))}\n\nCandidates:\n${poolLines(pool)}`, 4000, CURATE_MS);
       const made = said && curatedRows(jsonIn(said.text), pool);
       if (made?.length) [rows, picked, by] = [JSON.stringify(made), now, said.by];
-      else console.log('curate: no rows', a.who, said?.by, said?.text?.length); // asked again next hour while none were made
+      else none.push(`${a.who} (${said ? `${said.by}: ${said.text?.length ?? 0} chars` : 'no answer'})`); // asked again next hour while none were made
     }
     await env.DB.prepare(`INSERT INTO curated (who, rows, extra, pool, t, picked, by) VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (who) DO UPDATE SET rows = excluded.rows, extra = excluded.extra, pool = excluded.pool, t = excluded.t,
         picked = excluded.picked, by = excluded.by`)
       .bind(a.who, rows ?? null, JSON.stringify(extra), JSON.stringify(pool), now, picked ?? null, by ?? null).run();
   }
+  if (none.length) throw new Error(`no rows for ${none.length}: ${none[0]}`);
 }
 
 // Kids' candidates for Tonight's "With the kids": their For you first, then Kids mode's most popular titles, all with a dub.
@@ -3486,9 +3553,9 @@ async function themeFromPool(request, env, theme, text, taste, started) {
 // worth) or holds a row's worth never asked (after a deploy, a list added) it lists and asks KIDS_FILL: the ~460 titles
 // listed in 6 runs and asked in ~20 (a day, the night's hours off) instead of ~4 days. Asked KIDS_CHECKS at a time:
 // zamunda.life, the tracker and the addon never get more than 6 titles at once, as in a run of 1. Subrequests here, at
-// most: 4 TMDB pages + 24 calls of its own + 7 D1 queries = 35 of the 50 (Cloudflare counts D1 apart, but it's counted).
+// most: 4 TMDB pages + 24 calls of its own + 7 D1 queries = 35 of the 50 (39: a batch's failed titles get their stamps back) (Cloudflare counts D1 apart, but it's counted).
 // The bound is the 32 Worker invocations a request (the cron's, its whole tree) may make: the cron, /top10/refresh,
-// /kids/refresh and its 24, /curate/refresh = 28 (calls past 32 throw). D1 writes a run: the pages' new or week-old titles (80 at
+// /kids/refresh and its 24, /curate/refresh = 28 (calls past 32 throw; native.test.js counts them, 30 at most). D1 writes a run: the pages' new or week-old titles (80 at
 // most), then 1 a batch of 6 and 1 a title asked. Not at 01-04 UTC (dropProbeAdds and New in 4K fill those runs).
 const KIDS_LISTS = [ // [type, query, pages]: films by TMDB's own certification (the lists' other ratings fall at the check)
   ['movie', '&certification_country=US&certification.lte=PG&with_genres=16%7C10751&vote_count.gte=100&sort_by=popularity.desc', 7],
@@ -3509,9 +3576,11 @@ const KIDS_FOR_YOU_MIN = 4; // fewer: no For you row
 async function refreshKids(env, now) {
   const { n, fresh } = await env.DB.prepare('SELECT COUNT(*) n, TOTAL(checked = 0) fresh FROM kids_titles').first();
   const [pages, checks] = n < 2 * KIDS_ROW || fresh >= KIDS_ROW ? KIDS_FILL : [1, KIDS_CHECKS];
+  const failed = []; // thrown at the end (failedJob)
   const listed = (await Promise.all(Array.from({ length: pages }, async (_, i) => { // the hour's pages, the next hour's next
     const [type, query] = KIDS_PAGES[(Math.floor(now / 3600e3) * pages + i) % KIDS_PAGES.length];
     const res = await tmdb(env, `discover/${type}`, `${query}&include_adult=false`);
+    if (!res.ok) failed.push(`discover/${type} TMDB ${res.status}`);
     return res.ok ? ((await res.json()).results || []).filter((m) => m.id && m.poster_path).map((m) => ({
       type, id: m.id, card: JSON.stringify(cardOf(m, type)), pop: m.popularity || 0,
       words: words(`${m.title || m.name} ${m.original_title || m.original_name || ''}`) })) : [];
@@ -3524,16 +3593,20 @@ async function refreshKids(env, now) {
   }
   const due = (await env.DB.prepare('SELECT type, id FROM kids_titles WHERE checked < ? ORDER BY checked, pop DESC LIMIT ?')
     .bind(now - KIDS_AGAIN, checks).all()).results;
+  const stamp = (rows, at) => env.DB.prepare(`UPDATE kids_titles SET checked = ?1 WHERE (type, id) IN
+      (SELECT value->>0, value->>1 FROM json_each(?2))`).bind(at, JSON.stringify(rows.map((r) => [r.type, r.id]))).run();
   for (let i = 0; i < due.length; i += KIDS_CHECKS) {
     const batch = due.slice(i, i + KIDS_CHECKS);
-    // stamped before they are asked: one that always fails (gone from TMDB, too much CPU) waits its turn too; a batch at
-    // a time, so a run cut short leaves the rest never asked (due next run), not hidden two weeks
-    await env.DB.prepare(`UPDATE kids_titles SET checked = ?1 WHERE (type, id) IN
-      (SELECT value->>0, value->>1 FROM json_each(?2))`).bind(now, JSON.stringify(batch.map((r) => [r.type, r.id]))).run();
-    await Promise.all(batch.map(({ type: kind, id }) => (env.SELF
-      ? env.SELF.fetch(`https://self/kids/refresh/${kind}/${id}`, { headers: { 'X-Play-Token': env.PLAY_TOKEN } })
-      : refreshKidsTitle(env, kind, id)).catch((e) => console.log('kids', kind, id, String(e)))));
+    // stamped before they are asked, a batch at a time, so a run cut short leaves the rest never asked (due next run),
+    // not hidden two weeks
+    await stamp(batch, now);
+    // one that failed (TMDB down, its key revoked, too much CPU) is due again in a day: an outage costs a day, not two
+    // weeks, and titles that always fail wait behind the ones never asked instead of taking every run
+    const back = (await Promise.all(batch.map((r) => (env.SELF ? ownCall(env, `/kids/refresh/${r.type}/${r.id}`)
+      : refreshKidsTitle(env, r.type, r.id)).then(() => [], (e) => (failed.push(`${r.type} ${r.id}: ${e?.message ?? e}`), [r]))))).flat();
+    if (back.length) await stamp(back, now - KIDS_AGAIN + 86400e3);
   }
+  failedJob(failed);
 }
 
 // One title's rating and dubs into its row: TMDB's details (its Bulgarian name too, for search) with every US rating it
@@ -3545,6 +3618,10 @@ async function refreshKidsTitle(env, type, id) {
   if (!row) return;
   const [, , name, year] = JSON.parse(row.card);
   const res = await tmdb(env, `${type}/${id}`, `&append_to_response=external_ids,${type === 'tv' ? 'content_ratings' : 'release_dates'}`, 'bg-BG');
+  if (res.status === 404) { // gone from TMDB: not shown (an answer, not a failure: refreshKids keeps the stamp)
+    await env.DB.prepare('UPDATE kids_titles SET ok = 0 WHERE type = ? AND id = ?').bind(type, id).run();
+    return;
+  }
   if (!res.ok) throw new Error(`TMDB ${res.status}`);
   const d = await res.json();
   const ok = Number(kidsRated(d, type));
@@ -3555,13 +3632,14 @@ async function refreshKidsTitle(env, type, id) {
     .bind(ok, bg, ru, words(d.title || d.name), type, id).run();
 }
 
-// 1 a dubbed release is there, 0 none, null can't tell (TorBox or the tracker didn't answer about the ones found).
+// 1 a dubbed release is there, 0 none, null can't tell (TorBox or the tracker didn't answer about the ones found). A bootleg
+// isn't one (Kids' ▶ Play passes over it); a row marked 1 by one before is put right when it's asked again (KIDS_AGAIN).
 async function kidsBulgarian(env, type, name, year) {
   const title = latinWords(name);
   if (!title) return 0;
   const hashes = bulgarianOnes(await zamundaAsk(type === 'tv' ? title : `${title} ${year}`, true),
     (t) => (type === 'tv' ? sameSeries(t, name, year) : sameFilm(t, name, year))
-      && !unplayable(oneLine(t.title), sizeBytes(t.size))).map(({ hash }) => hash); // only what the stick can play
+      && !unplayable(oneLine(t.title), sizeBytes(t.size)) && !isBootleg(oneLine(t.title))).map(({ hash }) => hash); // only what the stick picks
   if (!hashes.length) return 0;
   const [inBox, seeders] = await Promise.all([cachedOnTorBox(env, hashes), seedersOf(hashes)]);
   if (hashes.some((h) => inBox?.has(h) || seeders.get(h) > 0)) return 1;
@@ -3577,7 +3655,8 @@ async function kidsRussian(env, type, imdb) {
     const at = lines.findIndex((l) => l.includes('👤'));
     const filename = st?.behaviorHints?.filename;
     return at >= 0 && Number((lines[at].match(/👤\s*(\d+)/) || [])[1]) > 0 && languagesOf(lines[at + 1] || '').includes('RU')
-      && !unplayable(`${lines[0]} ${filename || ''}`, sizeBytes(lines[at]), filename); // not Torrentio's label
+      && !unplayable(`${lines[0]} ${filename || ''}`, sizeBytes(lines[at]), filename) // not Torrentio's label
+      && !isBootleg(lines[0], filename); // the stick never picks one
   }));
 }
 
@@ -3642,6 +3721,54 @@ async function kidsSearch(request, env) {
 // The hourly cron: New in 4K at 04 UTC (and while it has nothing), For you the other hours (each its own 50
 // subrequests).
 const HOURLY_CRON = '23 * * * *';
+
+// health.sql: a name's last good run (error undefined), or a failure counted with its text. Never throws: health
+// that can't be written (D1 down, no table) is a log line, not a failed play.
+async function health(env, name, error) {
+  if (!env.DB) return;
+  const now = Date.now();
+  try {
+    await (error === undefined
+      ? env.DB.prepare('INSERT INTO health (name, ok) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET ok = excluded.ok').bind(name, now)
+      : env.DB.prepare(`INSERT INTO health (name, failed, error, errors) VALUES (?, ?, ?, 1)
+          ON CONFLICT (name) DO UPDATE SET failed = excluded.failed, error = excluded.error, errors = health.errors + 1`)
+        .bind(name, now, String(error?.message ?? error).slice(0, 300))).run();
+  } catch (e) {
+    console.log('health', name, String(e));
+  }
+}
+
+// A scheduled job's outcome into health; a failure stays its own (the cron's other jobs run on).
+// A job that went on past its failures (a TMDB page, a delete TorBox refused) throws them once its writes are done,
+// the count and the first, so job() records it instead of a good run (health.sql: ok is the last good one).
+function failedJob(failed) {
+  if (failed.length) throw new Error(`${failed.length} failed: ${failed[0]}`);
+}
+const job = (env, name, run) => run.then(() => health(env, name), (e) => {
+  console.log(name, String(e)); // wrangler tail
+  return health(env, name, e);
+});
+
+// The hourly cron's calls of the worker's own: an answer that isn't 2xx (its own failure's text, ownFailure; Cloudflare's
+// "exceeded CPU") throws, so job() counts it.
+async function ownCall(env, path) {
+  const res = await env.SELF.fetch(`https://self${path}`, { headers: { 'X-Play-Token': env.PLAY_TOKEN } });
+  if (!res.ok) throw new Error(`${res.status} ${(await res.text()).slice(0, 200)}`);
+}
+const ownFailure = (e) => new Response(String(e?.message ?? e), { status: 500 });
+
+// TorBox's plan, read each night (and when Settings reads /torbox): when it ends, for /mine's line on Home.
+// premium_expires_at: TorBox's user/me (its SDKs' GetUserDataOkResponse), an ISO time; none on a free plan.
+const PLAN_WARN_DAYS = 7;
+async function keepPlan(env, me) {
+  await env.DB?.prepare('INSERT INTO health (name, note) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET note = excluded.note')
+    .bind('plan', me.premium_expires_at ?? null).run().catch((e) => console.log('plan', String(e)));
+}
+async function torboxPlan(env) {
+  const me = await torboxApi(env, '../user/me');
+  if (!me?.data) throw new Error(`TorBox user/me: ${me?.detail || 'no account'}`);
+  await keepPlan(env, me.data);
+}
 
 // Lampa's marks (favorite.js; one at a time): Looking, Viewed, Scheduled, To be continued, Thrown. The app's Finish
 // later is Scheduled, Not interested is Thrown, Watched it is Viewed: all three leave Continue browsing. CUB keeps
@@ -3719,7 +3846,8 @@ async function extLearned(env) {
 // how far in each of those films is (a Continue tile's bar), and "seen": ["movie_603", ...],
 // the films in the history played to 90 % (graded or not): a genre page hides them with the graded and marked ones,
 // "next": {"tv_1399": "S3 E5 · up next", ...}, a series' episode to go on with (Continue browsing's tiles), and
-// "coming": [[date, card, what, state], ...], the app's Coming up.
+// "coming": [[date, card, what, state], ...], the app's Coming up, and "torbox_days": 3, the days left on TorBox's plan
+// when PLAN_WARN_DAYS or fewer (0: ended; none otherwise), Home's line.
 // A graded film is watched: out of My list, Finish later and Continue browsing; a graded series may be
 // watched on, so only "not mine" (skip) takes it out.
 // Rows: Continue browsing, the curator's rows (refreshCurated), For you, New in 4K (both made by the hourly cron), Because
@@ -3741,12 +3869,12 @@ async function mine(request, env) {
     console.warn('mine db', e.message);
     return [];
   }) : []);
-  const [dump, ours, graded, picks, uhd, follows, told, learned, curated] = await Promise.all([cubApi(request, 'bookmarks/dump'),
+  const [dump, ours, graded, picks, uhd, follows, told, learned, curated, plan] = await Promise.all([cubApi(request, 'bookmarks/dump'),
     db('SELECT card, mark FROM marks WHERE who = ?', who), env.DB ? gradeValues(env, who).catch(() => null) : null,
     db('SELECT cards, why FROM foryou WHERE who = ?', who), db('SELECT type, id, card FROM uhd WHERE card IS NOT NULL ORDER BY t DESC, pos LIMIT 100'),
     db('SELECT person, name, coming FROM follows WHERE who = ?', who),
     db('SELECT t, card, head, line FROM news WHERE who = ? AND t > ? ORDER BY t DESC LIMIT ?', who, Date.now() - NEWS_DAYS * 86400e3,
-      NEWS_MAX), extLearned(env), db('SELECT rows, extra FROM curated WHERE who = ?', who)]);
+      NEWS_MAX), extLearned(env), db('SELECT rows, extra FROM curated WHERE who = ?', who), db("SELECT note FROM health WHERE name = 'plan'")]);
   if (!dump || !Array.isArray(dump.bookmarks)) return corsError(request, 'CUB unavailable.', 502);
   const marks = {};
   for (const b of dump.bookmarks) if (MARKS.includes(b.type) && /^(movie|tv)$/.test(b.card_type)) marks[`${b.card_type}_${b.card_id}`] = b.type;
@@ -3959,9 +4087,11 @@ async function mine(request, env) {
   }
   const seen = all.filter((b) => b.card_type === 'movie').map((b) => [keyOf(b), bookmarkCard(b)])
     .filter(([, h]) => h && done.get(hash(h.card))?.percent >= 90).map(([k]) => k);
+  // TorBox's plan: the days left, PLAN_WARN_DAYS or fewer (0: ended), for Home's line; none further off or on a free plan
+  const planDays = Math.max(0, Math.ceil((Date.parse(plan[0]?.note ?? '') - Date.now()) / 86400e3));
   return new Response(JSON.stringify({ rows, marks, grades, new: fresh, mylist: listed.map(keyOf), left, percent,
     seen: [...new Set(seen)], next, coming, follows: follows.map((f) => f.person), news, because,
-    ...(learned ? { learned } : {}) }), {
+    ...(learned ? { learned } : {}), ...(planDays <= PLAN_WARN_DAYS ? { torbox_days: planDays } : {}) }), {
     headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...corsHeaders(request) },
   });
 }
@@ -4454,26 +4584,26 @@ async function bookmark(request, env, list, type, id) {
 export default {
   async scheduled(event, env) {
     if (!env.DB) return undefined;
+    // each job's last good run or failure in health (job)
     if (event.cron === HOURLY_CRON) {
       const empty = !(await env.DB.prepare('SELECT 1 FROM uhd LIMIT 1').first()); // the first run fills it at once
-      if (new Date(event.scheduledTime).getUTCHours() === 4 || empty) {
-        return refreshUhd(env, event.scheduledTime).catch((e) => console.log('uhd', String(e)));
-      }
+      if (new Date(event.scheduledTime).getUTCHours() === 4 || empty) return job(env, 'uhd', refreshUhd(env, event.scheduledTime));
       // follows beside For you (25 of the 50 subrequests), not beside New in 4K (up to 35); a failure stays theirs
       const night = [1, 2, 3].includes(new Date(event.scheduledTime).getUTCHours());
-      return Promise.all([refreshForYou(env).catch((e) => console.log('for you', String(e))),
-        env.SELF && env.SELF.fetch('https://self/top10/refresh', { headers: { 'X-Play-Token': env.PLAY_TOKEN } })
-          .catch((e) => console.log('top10', String(e))),
+      return Promise.all([job(env, 'foryou', refreshForYou(env)),
+        env.SELF && job(env, 'top10', ownCall(env, '/top10/refresh')),
         // Kids mode's titles, not in the night's full runs (refreshKids)
-        !night && env.SELF && env.SELF.fetch('https://self/kids/refresh', { headers: { 'X-Play-Token': env.PLAY_TOKEN } })
-          .catch((e) => console.log('kids', String(e))),
-        refreshFollows(env, event.scheduledTime).catch((e) => console.log('follows', e)),
+        !night && env.SELF && job(env, 'kids', ownCall(env, '/kids/refresh')),
+        job(env, 'follows', refreshFollows(env, event.scheduledTime)),
         // the curator's rows (refreshCurated: For you's of the hour before); the LLM's once a night
-        env.SELF && env.SELF.fetch(`https://self/curate/refresh?t=${event.scheduledTime}`, { headers: { 'X-Play-Token': env.PLAY_TOKEN } })
-          .catch((e) => console.log('curate', String(e))),
-        night && dropProbeAdds(env, event.scheduledTime).catch((e) => console.log('adds', e))]);
+        env.SELF && job(env, 'curate', ownCall(env, `/curate/refresh?t=${event.scheduledTime}`)),
+        night && job(env, 'adds', dropProbeAdds(env, event.scheduledTime))]);
     }
-    return TITLE_CRONS[event.cron] ? refreshTitles(env, TITLE_CRONS[event.cron]) : undefined;
+    const language = TITLE_CRONS[event.cron];
+    if (!language) return undefined;
+    // TorBox's plan beside the English index's 45 of the 50 subrequests
+    return Promise.all([job(env, `titles ${language}`, refreshTitles(env, language)),
+      language === 'en-US' && env.TORBOX_API_KEY && job(env, 'plan', torboxPlan(env))]);
   },
 
   // Whatever a route throws (a DB or network error nobody caught) is a 500 with CORS and a log line, not Cloudflare's
@@ -4509,22 +4639,20 @@ async function route(request, env, ctx) {
   if (path === '/top10/refresh' && request.method === 'GET') { // the worker's own call (top10Rows, the hourly cron)
     if (!isStick(request, env)) return corsError(request, 'Forbidden.', 403);
     if (!env.DB) return corsError(request, 'No database.', 503);
-    const done = await refreshTop10(env, url.searchParams.get('country') || '');
-    return new Response(JSON.stringify(done), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+    return refreshTop10(env, url.searchParams.get('country') || '').then((done) => new Response(JSON.stringify(done),
+      { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } }), ownFailure);
   }
   if (path === '/curate/refresh' && request.method === 'GET') { // the worker's own call (the hourly cron)
     if (!isStick(request, env)) return corsError(request, 'Forbidden.', 403);
     if (!env.DB) return corsError(request, 'No database.', 503);
-    await refreshCurated(env, Number(url.searchParams.get('t')) || Date.now());
-    return new Response(null, { status: 204 });
+    return refreshCurated(env, Number(url.searchParams.get('t')) || Date.now()).then(() => new Response(null, { status: 204 }), ownFailure);
   }
   if (path === '/search' && request.method === 'GET') return search(request, env);
   if (/^\/kids\//.test(path) && !env.DB) return corsError(request, 'No database.', 503);
   if (path === '/kids/home' && request.method === 'GET') return kidsHome(request, env);
   if (path === '/kids/search' && request.method === 'GET') return kidsSearch(request, env);
   if (path === '/kids/refresh' && request.method === 'GET') { // the worker's own call (the hourly cron)
-    await refreshKids(env, Date.now());
-    return new Response(null, { status: 204 });
+    return refreshKids(env, Date.now()).then(() => new Response(null, { status: 204 }), ownFailure);
   }
   const kid = path.match(/^\/kids\/refresh\/(movie|tv)\/(\d+)$/);
   if (kid && request.method === 'GET') { // refreshKids' own calls

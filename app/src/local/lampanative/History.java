@@ -92,7 +92,7 @@ final class History extends Main.Part {
             at[0] = d[0];
             SpannableStringBuilder end = new SpannableStringBuilder(d[1]);
             end.setSpan(new Ui.Tint(0xff9a9a9a, 0xff4a4a4a), 0, end.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            LinearLayout r = m.ux.row(p.card().name(), historyLine(p), end, v -> m.filmPage.showFilm(p.card(), null));
+            LinearLayout r = m.ux.row(p.card().name(), historyLine(p), end, v -> m.filmPage.showFilm(p.card(), null, "history"));
             r.setTag(p); // ≡ on it: historySheet
             r.setPadding(m.dp(18), m.dp(8), m.dp(18), m.dp(8));
             rows.add(r);
@@ -150,7 +150,7 @@ final class History extends Main.Part {
         LinearLayout list = m.ux.sheet(p.card().name(), historyLine(p).toString(), null);
         list.addView(m.ux.sheetRow(series ? "Series page" : "Film page", null, null, v -> {
             m.closeOverlay();
-            m.filmPage.showFilm(p.card(), null);
+            m.filmPage.showFilm(p.card(), null, "history");
         }));
         list.addView(m.ux.divider());
         int at = historyShown.indexOf(p);

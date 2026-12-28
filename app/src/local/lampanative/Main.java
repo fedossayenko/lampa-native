@@ -20,6 +20,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
+import android.os.SystemClock;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
@@ -38,6 +39,7 @@ import android.widget.Toast;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.net.ConnectException;
 import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -54,13 +56,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import org.json.JSONException;
@@ -98,6 +105,7 @@ public class Main extends Activity {
     });
     final Handler ui = new Handler(Looper.getMainLooper());
     final VoiceSearch voiceSearch = new VoiceSearch(this); // the voice button: record, hear, understand
+    final Mic mic = new Mic(); // its microphone: bound at a voice press until Mic.IDLE_MS after it, or onStop
     final History historyScreen = new History(this); // Continue browsing's History tile and the History page
     final Year yearScreen = new Year(this); // and Your <year>'s, late November to January
     final Settings settingsScreen = new Settings(this); // the Settings tab, its sheets and the stats meter
@@ -166,6 +174,7 @@ public class Main extends Activity {
     View settingsButton; // Back from Search opened by the voice button lands here when nothing on Home had focus
     boolean asking; // a /play under way (UI thread)
     volatile boolean recording; // the voice button held: what is said goes to the recorder thread (listen())
+    boolean voiceDown; // the voice button down, since its first press (UI thread): a press waiting for the helper
     boolean restoring; // a restored film page waits for its /card to open its source list again (≡ waits too)
     // Episodes' resume points (Timeline.marks: hash → {time, duration, percent}) for the seasons' and episodes'
     // marks: from the worker when a series' seasons open, and from DDD's answers (UI thread)
@@ -175,8 +184,18 @@ public class Main extends Activity {
     static int alive; // Mains in this process (UI thread): AskActivity ends one that has none
     String updateRepo; // the build's UPDATE_REPO, "owner/name" ("" made by hand): whose releases Settings → Update offers
     String homeServer; // the build's HOME_SERVER, "host:port" ("" none): Claude for voice search, Story so far and a film's notes
+    // Whether it answers (askHomeUp, askHome's connection): the last answer and its time (elapsedRealtime, 0: not asked yet)
+    volatile boolean homeAnswers;
+    volatile long homeAskedAt;
+    private Future<?> homeCheck = CompletableFuture.completedFuture(null); // homeLooksUp's GET (askHome waits for it)
+    // Where a play came from, for the play log (the worker's &via, cameFrom): a Home card's row ("home:Netflix Top
+    // 10"), a film level's opener ("search", "history", "film:more"). UI thread; gone with their views.
+    final WeakHashMap<View, String> via = new WeakHashMap<>();
+    String quickVia; // the via of the Home card ≡ was last pressed on: a play from its sheet came from its row
+    volatile boolean playedOnce; // a link came since the start: only the first play's says how long after (&opened)
     Optional<Cub.Account> cubAccount; // account(): null until files/cub is read
-    long startedAt;
+    long startedAt; // the first poster's log (Posters clears it then)
+    long openedAt; // elapsedRealtime at the start: the first play's &opened (Timeline.openedS)
     float dp;
     int cardW, cardH, gap;
     // The focus halo: a 3 dp ring 3 dp out from the picture, inside the 16 dp between cards
@@ -276,6 +295,7 @@ public class Main extends Activity {
         playing = saved == null ? null
             : Timeline.Playing.fromJson(getSharedPreferences("playing", MODE_PRIVATE).getString("now", ""));
         startedAt = System.currentTimeMillis();
+        openedAt = saved == null ? SystemClock.elapsedRealtime() : 0; // a restore isn't an app open (Timeline.openedS)
         try {
             HttpResponseCache.install(new File(getCacheDir(), "http"), 50L << 20);
         } catch (IOException e) {
@@ -332,6 +352,9 @@ public class Main extends Activity {
         stopped = false;
         ui.removeCallbacks(endBehindPlayer); // back before it (DDD closed, or Home key): stay
         if (settings().getBoolean("stats", false)) settingsScreen.showMeter(true);
+        // the home server asked now when its answer is old (at the start, back from DDD or the launcher; a film page, the ≡
+        // sheet and a voice or theme press ask too): usually known by the time Play or a sheet reads it (Kids: none of them)
+        if (!kids) homeLooksUp();
         if (back && kids && playing == null) kidsScreen.refresh(); // a new day; DDD's: its answer
         if (back && playing == null) loadMine(); // Lampa may have played something meanwhile; DDD's: its answer
         pix.updateWindow();
@@ -345,6 +368,8 @@ public class Main extends Activity {
     protected void onStop() {
         stopped = true;
         recording = false;
+        voiceDown = false;
+        mic.unbind(); // bound at a voice press (Mic.IDLE_MS); the helper may be killed behind DDD
         if (kids) closeOverlay(); // a Grown-up sheet left open with its PIN in
         settingsScreen.showMeter(false); // back at onStart: no sampling behind DDD
         Net.stopSpeed(); // nor a speed test's downloads (it shows no result)
@@ -465,6 +490,8 @@ public class Main extends Activity {
             if (p.getParent() instanceof FrameLayout f && Ui.cardOf(p).getTag() instanceof Home.Card c) badges(f, c, null);
         }
         mine.removeAllViews();
+        String plan = Home.torboxLine(cub.torboxDays());
+        if (plan != null) mine.addView(ux.text(plan, 18, Home.ORANGE)); // never focused: the rows' keys pass it by
         int before = posters.size();
         int year = Year.shown(); // Your <year>'s tile after History's (0: not this month)
         for (Home.Row row : data) {
@@ -565,6 +592,15 @@ public class Main extends Activity {
         return meta(c, "home_server");
     }
 
+    // This build's versionName ("v1.4", a hash; null: not known): which helper APK goes with it (Mic).
+    static String version(Context c) {
+        try {
+            return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName;
+        } catch (PackageManager.NameNotFoundException e) {
+            return null; // our own package: not reached
+        }
+    }
+
     // The build's manifest meta-data ("" none).
     static String meta(Context c, String key) {
         try {
@@ -653,6 +689,7 @@ public class Main extends Activity {
     // Home's card: focus puts its row at the top; OK opens the film.
     View homeCard(Home.Card c, View card, TextView rowTitle) {
         card.setTag(c); // the same film found again when your rows are drawn again
+        via.put(card, "home:" + rowTitle.getText()); // For you's: the row's own title (a card's why comes with focus)
         card.setOnFocusChangeListener((v, focused) -> {
             if (focused) scroll.scrollTo(0, rowTitle.getTop()); // focused row at the top with its title, like Lampa
             prefetch(c, focused);
@@ -782,6 +819,14 @@ public class Main extends Activity {
         setContentView(page);
     }
 
+    // Where a play came from (the play log's via; "" not known): the top film level's opener, else the Home card the
+    // page (a source list from ≡) or the ≡ sheet was opened from.
+    String cameFrom() {
+        List<String> lower = new ArrayList<>();
+        for (Level l : levels) lower.add(via.get(l.view()));
+        return Timeline.cameFrom(page != null, via.get(pageTop), lower, via.get(from), quickVia);
+    }
+
     // Whether this level is still on the page (on top or under it): loaders check it before drawing.
     boolean alive(View level) {
         return level == pageTop || levels.stream().anyMatch(l -> l.view() == level);
@@ -870,16 +915,83 @@ public class Main extends Activity {
         return a;
     }
 
-    // A signed POST to the home server (voice-claude.py). On the home network: no answer in 5 s = not there (a computer
-    // just woken or busy took over 1.5 s).
+    // Whether the home server answers: one GET in the background (voice-claude.py answers any, 501) when a feature asks
+    // and the last answer is old (Voice.homeOld: "down" sooner than "up"), one at a time. A computer that is off (the old
+    // Mac, from 12-10) then costs no wait: voice waited 3 s, Story so far and a film's notes 5, and DDD opened as its Ask
+    // player, whose mic key went to an Ask that couldn't answer. On the UI thread too (what a sheet shows, how DDD
+    // opens): the last answer; false until the first one.
+    synchronized boolean homeLooksUp() {
+        if (homeServer.isEmpty()) return false;
+        if (homeCheck.isDone() && Voice.homeOld(homeAskedAt, homeAnswers, SystemClock.elapsedRealtime())) {
+            FutureTask<Void> t = new FutureTask<>(this::askHomeUp, null);
+            homeCheck = t;
+            thread("home", t);
+        }
+        return homeAnswers;
+    }
+
+    private void askHomeUp() {
+        boolean up = false;
+        HttpURLConnection c = null;
+        try {
+            c = open("http://" + homeServer + "/", Voice.HOME_PROBE_MS);
+            c.setConnectTimeout(Voice.HOME_PROBE_MS);
+            c.setUseCaches(false);
+            c.connect();
+            up = true; // connected: it is there, however slow its answer
+            c.getResponseCode(); // read so the server isn't left with a half-made request
+        } catch (IOException e) {
+            // not connected: down; connected and no answer in time: still up
+        } finally {
+            if (c != null) c.disconnect();
+        }
+        homeSeen(up);
+    }
+
+    private void homeSeen(boolean up) {
+        if (up != homeAnswers || homeAskedAt == 0) Log.i(TAG, "home server " + (up ? "answers" : "isn't answering"));
+        homeAnswers = up;
+        homeAskedAt = SystemClock.elapsedRealtime();
+    }
+
+    // A signed POST to the home server (voice-claude.py), not on the UI thread. A check under way (homeLooksUp) is
+    // waited for, Voice.HOME_WAIT_MS at most (it may take HOME_PROBE_MS); then one found off within HOME_DOWN_MS fails
+    // at once (Voice.homeSkip); otherwise (not asked yet, thought up, a "down" gone old, or the check still going) tried
+    // within Voice.homeConnectMs, the connection itself the answer.
     Answer askHome(String path, String json, int timeout) throws IOException {
+        if (homeServer.isEmpty()) throw new ConnectException("No home server.");
+        Future<?> check;
+        synchronized (this) {
+            check = homeCheck;
+        }
+        try {
+            check.get(Voice.HOME_WAIT_MS, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            throw new java.io.InterruptedIOException("asking the home server");
+        } catch (ExecutionException e) {
+            // askHomeUp catches its own: not reached
+        } catch (TimeoutException e) {
+            // still checking: asked within homeConnectMs (the old answer it replaces is past homeSkip's)
+        }
+        if (Voice.homeSkip(homeAskedAt, homeAnswers, SystemClock.elapsedRealtime())) {
+            throw new ConnectException("The home server isn't answering.");
+        }
         HttpURLConnection c = open("http://" + homeServer + path, timeout);
-        c.setConnectTimeout(5000);
+        c.setConnectTimeout(Voice.homeConnectMs(homeAskedAt, homeAnswers));
         byte[] body = json.getBytes(StandardCharsets.UTF_8);
         String[] auth = Voice.homeAuth(token(), body, System.currentTimeMillis());
         c.setRequestProperty("X-Home-Time", auth[0]);
         c.setRequestProperty("X-Home-Sig", auth[1]);
-        return send(c, body, "application/json");
+        Net.prepare(c, body, "application/json");
+        try {
+            c.connect(); // the body is written to the connection made here
+        } catch (IOException e) {
+            homeSeen(false);
+            c.disconnect();
+            throw e;
+        }
+        homeSeen(true);
+        return Net.sendPrepared(c, body);
     }
 
     // Coming up: the next episodes of the series you follow, and My list's films not out
@@ -951,7 +1063,7 @@ public class Main extends Activity {
             });
             end.setSpan(x.state().equals("out") ? new Ui.Tint(Home.GREEN, 0xff0a7d3e) : new Ui.Tint(0xff9a9a9a, 0xff4a4a4a), 0,
                 end.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            LinearLayout r = ux.row(x.card().name(), x.what(), end, v -> filmPage.showFilm(x.card(), null));
+            LinearLayout r = ux.row(x.card().name(), x.what(), end, v -> filmPage.showFilm(x.card(), null, "coming"));
             if (x.state().equals("out") && x.season() > 0) cachedLabel(x, (TextView) r.getChildAt(1));
             r.setPadding(dp(18), dp(8), dp(18), dp(8));
             ((LinearLayout.LayoutParams) r.getLayoutParams()).bottomMargin = dp(4);
@@ -1001,6 +1113,7 @@ public class Main extends Activity {
     // the one to go on with. Then the page, My list, the grade (the bar under the row), the mark, and Settings. Its
     // /card and first sources mostly come from the disk (the poster's prefetch).
     void quick(Home.Card c, View card) {
+        quickVia = via.get(card);
         boolean series = c.type().equals("tv");
         String key = Timeline.card(c);
         LinearLayout list = ux.sheet(c.name(), c.year(), null);
@@ -1301,7 +1414,8 @@ public class Main extends Activity {
         LinearLayout claude = ux.sheetRow("Previously", "Claude is writing it…", null, v -> {});
         TextView summary = (TextView) claude.getChildAt(1);
         summary.setMaxLines(60);
-        if (!homeServer.isEmpty()) list.addView(claude); // Claude's recap: only with a home server
+        boolean recap = homeLooksUp(); // Claude's recap: only while the home server answers
+        if (recap) list.addView(claude);
         list.addView(ux.section("Last time"));
         String lang = Sources.storyLang(langs());
         // its own thread, as play()'s: the recap may wait 150 s on the home server, and one of the pool's three would
@@ -1340,7 +1454,7 @@ public class Main extends Activity {
                 }
             });
             String text = null;
-            if (homeServer.isEmpty()) return;
+            if (!recap) return;
             if (told.isEmpty()) {
                 ui.post(() -> summary.setText("TMDB isn't answering: try again in a minute."));
                 return;
@@ -1400,6 +1514,7 @@ public class Main extends Activity {
         }
         TextView bell = ux.tab("", false, null);
         bell.setOnClickListener(v -> bellSheet(bell));
+        via.put(bell, "news"); // a film opened from What's new: its opener (FilmPage.openFilm)
         bell.setBackground(ux.glass(pill, 0x14ffffff, 0x26ffffff));
         bell(bell);
         bar.addView(bell, new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL));
@@ -1444,7 +1559,7 @@ public class Main extends Activity {
             LinearLayout r = ux.sheetRow(n.head(), n.line(), end, v -> {
                 closeOverlay();
                 if (page == null) filmPage.openFilm(n.card(), from, null);
-                else filmPage.showFilm(n.card(), null);
+                else filmPage.showFilm(n.card(), null, "news");
             });
             if (old) r.setAlpha(0.6f);
             list.addView(r);
@@ -1508,7 +1623,12 @@ public class Main extends Activity {
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (Voice.isKey(keyCode)) { // held: Search listens until it is let go (onKeyUp)
             if (event.getRepeatCount() == 0 && kids) Toast.makeText(this, "No voice search in Kids mode", Toast.LENGTH_SHORT).show();
-            else if (event.getRepeatCount() == 0) voiceSearch.listen();
+            else if (event.getRepeatCount() == 0) {
+                voiceDown = true;
+                homeLooksUp(); // an old answer asked again: a LAN server answers before the hearing ends
+                SearchScreen s = voiceSearch.show(); // at once; it listens once the helper is connected, if still held
+                if (s != null) mic.whenReady(this, () -> voiceSearch.listen(s, voiceDown));
+            }
             return true;
         }
         if (keyCode == KeyEvent.KEYCODE_MENU) { // ≡ on the remote: the settings sheet, over whatever is shown
@@ -1520,6 +1640,7 @@ public class Main extends Activity {
                 if (event.getRepeatCount() == 0 && overlay == null) kidsScreen.grownUp(); // never Settings or a sheet
             } else if (event.getRepeatCount() == 0 && overlay == null) {
                 View on = page == null ? scroll.findFocus() : page.findFocus(); // ≡ on a Home poster: its own sheet
+                    homeLooksUp(); // what the sheet offers (notes) and its Play read it: asked again if old
                 if (page == null && on != null && on.getTag() instanceof Home.Card c) quick(c, on);
                 else if (on != null && on.getTag() instanceof Cub.Played p) historyScreen.historySheet(p); // on a History row
                 else settingsScreen.menu(); // the settings sheet, unless the tab is the screen
@@ -1539,6 +1660,7 @@ public class Main extends Activity {
     @Override
     public boolean onKeyUp(int keyCode, KeyEvent event) {
         if (!Voice.isKey(keyCode)) return super.onKeyUp(keyCode, event);
+        voiceDown = false;
         recording = false; // the recorder thread stops and hands over what was said
         return true;
     }

@@ -64,12 +64,22 @@ final class Net {
     }
     // A request never cached, with an optional body: its status and the body of the answer, an error's too.
     static Answer send(HttpURLConnection c, byte[] body, String type) throws IOException {
+        prepare(c, body, type);
+        return sendPrepared(c, body);
+    }
+
+    // What send() sets before the connection is made (Main.askHome connects itself first: no connection = not there)
+    static void prepare(HttpURLConnection c, byte[] body, String type) {
         c.setUseCaches(false);
+        if (body == null) return;
+        c.setDoOutput(true);
+        c.setFixedLengthStreamingMode(body.length); // streamed, not buffered once more
+        c.setRequestProperty("Content-Type", type);
+    }
+
+    static Answer sendPrepared(HttpURLConnection c, byte[] body) throws IOException {
         try {
             if (body != null) {
-                c.setDoOutput(true);
-                c.setFixedLengthStreamingMode(body.length); // streamed, not buffered once more
-                c.setRequestProperty("Content-Type", type);
                 try (OutputStream out = c.getOutputStream()) {
                     out.write(body);
                 }

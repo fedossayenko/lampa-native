@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lampa Native Mic: holds RECORD_AUDIO for Lampa Native's voice search, in a package (and process) of its own, so that
+     Fire OS's daily revoke kills only this (../src/local/lampanative/Mic.java says why). No screen, no icon. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    package="local.lampanative.mic"
+    android:versionCode="1"
+    android:versionName="dev"> <!-- both set by build.sh from the commit -->
+
+    <uses-sdk android:minSdkVersion="30" />
+    <!-- adb shell pm grant local.lampanative.mic android.permission.RECORD_AUDIO; a rooted stick's
+         tools/stick/grant-mic.sh gives it back after each revoke. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" /> <!-- the remote's -->
+
+    <application android:label="Lampa Native Mic" android:allowBackup="false" tools:ignore="MissingApplicationIcon">
+        <!-- Bound by Lampa Native only: local.lampanative.MIC is its own signature permission. -->
+        <service android:name=".Rec" android:exported="true" android:permission="local.lampanative.MIC" />
+    </application>
+</manifest>

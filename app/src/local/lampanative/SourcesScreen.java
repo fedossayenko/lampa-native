@@ -46,7 +46,11 @@ final class SourcesScreen extends Main.Part {
 
     // A /streams page off the UI thread: from the HTTP cache, or past it while its title downloads (fresh()).
     byte[] streams(String imdb, int season, int episode, String langs, int from) throws IOException {
-        return read(Sources.url(imdb, season, episode, langs, from), fresh(imdb) ? "no-cache" : null);
+        return streams(imdb, season, episode, langs, from, "");
+    }
+
+    byte[] streams(String imdb, int season, int episode, String langs, int from, String more) throws IOException {
+        return read(Sources.url(imdb, season, episode, langs, from, more), fresh(imdb) ? "no-cache" : null);
     }
 
     // TorBox sources, biggest first, in the chosen audio languages: the first 6 (5 rows fit on the screen), then the
@@ -109,10 +113,10 @@ final class SourcesScreen extends Main.Part {
 
     // One page of the sources, off the UI thread. Torrentio refusing the worker (its 502: 429 from Cloudflare's shared IPs)
     // sends this and the next 10 minutes' pages through the stick.
-    Sources.Page page(String imdb, int season, int episode, String langs, int from) throws IOException, JSONException {
+    Sources.Page page(String imdb, int season, int episode, String langs, int from, String more) throws IOException, JSONException {
         if (!Sources.refusedLately(m.refusedAt, System.currentTimeMillis())) {
             try {
-                return Sources.parse(new String(streams(imdb, season, episode, langs, from), StandardCharsets.UTF_8));
+                return Sources.parse(new String(streams(imdb, season, episode, langs, from, more), StandardCharsets.UTF_8));
             } catch (Status e) {
                 if (!Sources.fallsBack(e.code)) throw e;
                 Log.w(Main.TAG, "sources: the addon refused the worker (429), asked from here for 10 minutes");
@@ -128,7 +132,7 @@ final class SourcesScreen extends Main.Part {
         }
         // ponytail: each page posts the whole list again (and the preload's 502 isn't counted); have
         // the worker keep a posted list ~10 min if refusals last
-        Answer a = m.ask(Sources.path(imdb, season, episode, langs, from), read(Sources.addon(addon, imdb, season, episode)));
+        Answer a = m.ask(Sources.path(imdb, season, episode, langs, from, more), read(Sources.addon(addon, imdb, season, episode)));
         if (a.code() != 200) throw new IOException("sources: HTTP " + a.code());
         return Sources.parse(a.body());
     }
@@ -141,7 +145,7 @@ final class SourcesScreen extends Main.Part {
             } catch (Exception e) {
                 // the preload failed: asked again below
             }
-            return page(imdb, req.season(), req.episode(), req.langs(), from);
+            return page(imdb, req.season(), req.episode(), req.langs(), from, "");
         }, p -> { // alive: not left
             req.list().removeView(req.status()); // "Loading sources…", or an error tried again
             for (Sources.Source s : p.streams()) { // each release once in all the pages: it plays once

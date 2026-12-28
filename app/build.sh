@@ -1,5 +1,6 @@
 #!/bin/bash
-# Builds build/lampa-native.apk with plain SDK tools (no Gradle).
+# Builds build/lampa-native.apk and build/lampa-native-mic.apk (mic/: the microphone's helper, Mic.java says why) with
+# plain SDK tools (no Gradle).
 # Optional, in the environment or app/local.env (not in git):
 #   HOME_SERVER=host:port   a computer at home running worker/home-server/voice-claude.py (Claude for voice search
 #                           and Story so far): plain http to that host only. Without it both features are off.
@@ -26,7 +27,7 @@ if [ -n "$UPDATE_REPO" ] && [[ ! $UPDATE_REPO =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]
     exit 1
 fi
 
-rm -rf build && mkdir -p build/classes build/gen
+rm -rf build && mkdir -p build/classes build/gen build/mic/classes
 cp -R res build/gen/res
 sed "s|android:name=\"home_server\" android:value=\"\"|android:name=\"home_server\" android:value=\"$HOME_SERVER\"|
 s|android:name=\"update_repo\" android:value=\"\"|android:name=\"update_repo\" android:value=\"$UPDATE_REPO\"|" \
@@ -39,17 +40,15 @@ fi
 # Version: minutes since 2020 at the commit (its committer time: a commit dated before the last release's would
 # not update it), and its tag or hash.
 at=$(git log -1 --format=%ct 2>/dev/null || date +%s)
+version=(--target-sdk-version 30 --replace-version --version-code $(((at - 1577836800) / 60))
+    --version-name "$(git describe --tags --always 2>/dev/null || echo dev)" ${DEBUGGABLE:+--debug-mode})
 "$BT/aapt2" compile --dir build/gen/res -o build/res.zip
-"$BT/aapt2" link -o build/unsigned.apk -I "$JAR" --manifest build/gen/AndroidManifest.xml -R build/res.zip \
-    --target-sdk-version 30 --replace-version --version-code $(((at - 1577836800) / 60)) \
-    --version-name "$(git describe --tags --always 2>/dev/null || echo dev)" ${DEBUGGABLE:+--debug-mode}
+"$BT/aapt2" link -o build/unsigned.apk -I "$JAR" --manifest build/gen/AndroidManifest.xml -R build/res.zip "${version[@]}"
+"$BT/aapt2" link -o build/mic/unsigned.apk -I "$JAR" --manifest mic/AndroidManifest.xml "${version[@]}"
 javac -encoding UTF-8 --release 21 -classpath "$JAR" -d build/classes src/local/lampanative/*.java
+javac -encoding UTF-8 --release 21 -classpath "$JAR" -d build/mic/classes mic/src/local/lampanative/mic/*.java
 "$BT/d8" --release --min-api 30 --lib "$JAR" --output build build/classes/local/lampanative/*.class
-# The same commit gives the same APK: classes.dex dated at the commit, no extra file attributes, no v1 signature
-# (its entries carry the signing time). TZ: zip stores local time.
-stamp=$(date -u -r "$at" +%Y%m%d%H%M.%S 2>/dev/null || date -u -d "@$at" +%Y%m%d%H%M.%S)
-(cd build && TZ=UTC touch -t "$stamp" classes.dex && TZ=UTC zip -qX unsigned.apk classes.dex)
-"$BT/zipalign" -f 4 build/unsigned.apk build/aligned.apk
+"$BT/d8" --release --min-api 30 --lib "$JAR" --output build/mic build/mic/classes/local/lampanative/mic/*.class
 if [ -n "${KEYSTORE:-}" ]; then
     sign=(--ks "$KEYSTORE" --ks-pass env:KS_PASS ${KEY_ALIAS:+--ks-key-alias "$KEY_ALIAS"})
 else
@@ -61,6 +60,14 @@ else
     fi
     sign=(--ks "$debug" --ks-pass pass:android)
 fi
-"$BT/apksigner" sign "${sign[@]}" --v1-signing-enabled false --v4-signing-enabled false \
-    --out build/lampa-native.apk build/aligned.apk
-echo "Built build/lampa-native.apk"
+# The same commit gives the same APK: classes.dex dated at the commit, no extra file attributes, no v1 signature
+# (its entries carry the signing time). TZ: zip stores local time. Both signed alike: the helper serves only this key.
+stamp=$(date -u -r "$at" +%Y%m%d%H%M.%S 2>/dev/null || date -u -d "@$at" +%Y%m%d%H%M.%S)
+apk() { # $1: the directory with unsigned.apk and classes.dex, $2: the APK made
+    (cd "$1" && TZ=UTC touch -t "$stamp" classes.dex && TZ=UTC zip -qX unsigned.apk classes.dex)
+    "$BT/zipalign" -f 4 "$1/unsigned.apk" "$1/aligned.apk"
+    "$BT/apksigner" sign "${sign[@]}" --v1-signing-enabled false --v4-signing-enabled false --out "$2" "$1/aligned.apk"
+}
+apk build build/lampa-native.apk
+apk build/mic build/lampa-native-mic.apk
+echo "Built build/lampa-native.apk and build/lampa-native-mic.apk"

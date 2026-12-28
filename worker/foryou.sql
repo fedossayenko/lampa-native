@@ -26,12 +26,12 @@ CREATE TABLE IF NOT EXISTS digital (
   t INTEGER NOT NULL      -- asked at (ms)
 );
 
--- The hourly curator's rows per account (refreshCurated): the LLM's rows (nightly), "Because you loved" and "Watch again"
+-- The hourly curator's rows per account (refreshCurated): the LLM's rows (nightly), and "Because you loved"
 -- (hourly), and the candidate pool they and Search's Tonight themes choose from.
 CREATE TABLE IF NOT EXISTS curated (
   who TEXT PRIMARY KEY,   -- CUB account:profile
   rows TEXT,              -- JSON [[title (its reason), [Home card]]]: the LLM's picks, checked
-  extra TEXT,             -- JSON [[title, [Home card]]]: Because you loved X, Watch again
+  extra TEXT,             -- JSON [[title, [Home card]]]: Because you loved X
   pool TEXT,              -- JSON [[key ("m603"), Home card, votes]]: the candidates
   t INTEGER NOT NULL,     -- extra and pool made at (ms)
   picked INTEGER,         -- rows made at (ms)

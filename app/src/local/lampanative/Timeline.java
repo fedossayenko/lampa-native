@@ -245,15 +245,34 @@ final class Timeline {
         }
     }
 
+    // Where a play came from (the play log's via; "" not known). On a page: the top level's opener, else a lower level's
+    // (as Main keeps them), else the Home card the page (a source list from ≡) was opened from. On Home: the row of the
+    // card ≡ was last pressed on.
+    static String cameFrom(boolean page, String top, List<String> levels, String from, String quick) {
+        if (!page) return quick == null ? "" : quick;
+        if (top != null) return top;
+        for (String l : levels) if (l != null) return l;
+        return from == null ? "" : from;
+    }
+
     // What the worker's play log keeps of a play beside the release (appended to playPath): the film's or series' card,
-    // the name shown, an episode's season and episode.
-    static String playLog(String card, String title, int season, int episode) {
+    // the name shown, an episode's season and episode, where it was played from (Main.cameFrom; "" not known) and, for
+    // the first play since the app started, how long after (s; -1: a later play).
+    static String playLog(String card, String title, int season, int episode, String via, long openedS) {
         try {
             return "&card=" + card + "&title=" + URLEncoder.encode(title, "UTF-8")
-                + (season > 0 ? "&s=" + season + "&e=" + episode : "");
+                + (season > 0 ? "&s=" + season + "&e=" + episode : "")
+                + (via.isEmpty() ? "" : "&via=" + URLEncoder.encode(via, "UTF-8"))
+                + (openedS >= 0 ? "&opened=" + openedS : "");
         } catch (UnsupportedEncodingException e) {
             throw new AssertionError(e); // UTF-8 is always there
         }
+    }
+
+    // The first play's gap since the start (playLog's openedS), whole seconds: -1 after the first play, or with no start
+    // (0: Main's openedAt, elapsedRealtime, not set)
+    static long openedS(boolean playedOnce, long startMs, long nowMs) {
+        return playedOnce || startMs <= 0 || nowMs < startMs ? -1 : (nowMs - startMs) / 1000;
     }
 
     // The worker's /segments path (our DDD fork's skip times): a film's, or an episode's and the 5 after it (DDD's

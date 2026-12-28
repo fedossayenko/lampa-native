@@ -64,6 +64,12 @@ final class Home {
         return why == null || why.isEmpty() ? "For you" : "For you · because you " + why;
     }
 
+    // Home's line above your rows when TorBox's plan ends within a week (/mine's "torbox_days"); null: none (-1).
+    static String torboxLine(int days) {
+        return days < 0 ? null : days == 0 ? "Your TorBox plan has ended: renew it at torbox.app to play"
+            : "Your TorBox plan ends in " + days + (days == 1 ? " day" : " days") + ": renew it at torbox.app";
+    }
+
     // Home's address: the Netflix rows of the country, when one is set
     static String url(String worker, String country) {
         return worker + "/home" + (country.isEmpty() ? "" : "?country=" + country);

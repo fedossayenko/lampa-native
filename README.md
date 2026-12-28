@@ -93,7 +93,8 @@ Settings opens at most every four hours, and its APK when you press OK on Update
    ```
 
 2. **The app.** Download the APK from [Releases](../../releases) or build it (below), then
-   `adb connect <tv ip>:5555` and `adb -s <tv ip>:5555 install lampa-native-*.apk`.
+   `adb connect <tv ip>:5555` and `adb -s <tv ip>:5555 install lampa-native-v*.apk` (and `lampa-mic-v*.apk` beside it
+   for voice: 4 below).
 
 3. **Connect the TV to the worker**, from the repository's root:
 
@@ -113,10 +114,11 @@ Settings opens at most every four hours, and its APK when you press OK on Update
    - CUB: Settings → CUB account shows a code to confirm at cub.red. The worker serves only the CUB accounts you list:
      run `npx wrangler@4 tail` in `worker/`, open Home, and it logs `CUB account <id> isn't in CUB_ACCOUNTS`;
      then `npx wrangler@4 secret put CUB_ACCOUNTS` with that id (comma-separated for several).
-   - Voice search: `adb shell pm grant local.lampanative android.permission.RECORD_AUDIO`. Fire OS takes it back
-     at every boot and at its daily config sync (it revokes the microphone from apps outside Amazon's allowlist); on a
-     rooted stick `tools/stick/grant-mic.sh` (a Magisk `service.d` script, 755) watches for that and grants it again
-     within seconds, logging to `/data/adb/grant-mic.log`.
+   - Voice search: install `app/build/lampa-native-mic.apk` too (a release's `lampa-mic-<tag>.apk`; `tools/install.sh` does) and
+     `adb shell pm grant local.lampanative.mic android.permission.RECORD_AUDIO`. The microphone is in that helper,
+     not the app: Fire OS takes it back at its daily config sync (it revokes the microphone from apps outside Amazon's
+     allowlist), and Android kills the app it revokes from. On a rooted stick `tools/stick/grant-mic.sh` (a Magisk
+     `service.d` script, 755) watches for that and grants it again within seconds, logging to `/data/adb/grant-mic.log`.
    - Extensions: another worker of yours, bound as `EXT_<NAME>` in `wrangler.toml` (`[[services]]`, see
      `wrangler.example.toml`), is reached at `/ext/<name>/…` for the TV only, so the TV holds no token for it. With
      `EXT_LEARN` the film page shows the extension's estimate of how comfortably you'd watch the film, on a line of its own

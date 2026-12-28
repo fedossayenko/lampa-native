@@ -47,6 +47,16 @@ class CubTest {
         assert Cub.Mine.parse("").because().isEmpty();
     }
 
+    // /mine's "torbox_days" (sent a week or less before TorBox's plan ends) and Home's line for it.
+    void testTorboxDays() {
+        assert Cub.Mine.parse("{\"rows\":[],\"torbox_days\":3}").torboxDays() == 3;
+        assert Cub.Mine.parse("{\"rows\":[]}").torboxDays() == -1 && Cub.Mine.parse("").torboxDays() == -1;
+        assert Cub.Mine.parse("{\"torbox_days\":1}").withMarks(java.util.Map.of()).torboxDays() == 1;
+        assert Home.torboxLine(-1) == null;
+        assert Home.torboxLine(3).equals("Your TorBox plan ends in 3 days: renew it at torbox.app") : Home.torboxLine(3);
+        assert Home.torboxLine(1).contains("in 1 day:") && Home.torboxLine(0).contains("has ended");
+    }
+
     void testMarks() {
         assert Cub.Mine.parse("{\"rows\":[],\"marks\":{\"tv_93740\":\"scheduled\",\"movie_7340\":\"thrown\"}}").marks()
             .equals(java.util.Map.of("tv_93740", "scheduled", "movie_7340", "thrown"));

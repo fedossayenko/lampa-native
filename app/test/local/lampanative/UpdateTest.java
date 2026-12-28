@@ -1,5 +1,7 @@
 package local.lampanative;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Set;
 
 class UpdateTest {
@@ -29,6 +31,21 @@ class UpdateTest {
         assert Update.Release.of("") == null && Update.Release.of("{}") == null;
         String late = Update.notes(BODY) + "\n" + "x".repeat(20000) + "\nrun ./setup.sh";
         assert Update.parse(api("v0.2.1", late, "lampa-native-v0.2.1.apk", "sha256:" + SHA, URL)).setup() : "however far down";
+    }
+
+    // A release carries the microphone's helper too (release.yml), listed before the app's (GitHub sorts by name): an
+    // app updating itself never takes the helper for itself, an older one's lampa-native-.*\.apk included.
+    void testHelperIsNotTheUpdate() throws Exception {
+        String yml = Files.readString(Path.of(".github/workflows/release.yml"));
+        assert yml.contains("cp app/build/lampa-native-mic.apk \"lampa-mic-$GITHUB_REF_NAME.apk\"") : "the helper published";
+        assert !"lampa-mic-v0.2.1.apk".matches("lampa-native-.*\\.apk") : "outside the pattern of the apps out there";
+        String mic = URL.replace("lampa-native-v0.2.1", "lampa-mic-v0.2.1");
+        String helper = "{\"name\":\"lampa-mic-v0.2.1.apk\",\"size\":9000,\"digest\":\"sha256:" + "1".repeat(64)
+            + "\",\"browser_download_url\":\"" + mic + "\"}";
+        Update.Release r = Update.parse(api("v0.2.1", BODY, "lampa-native-v0.2.1.apk", "sha256:" + SHA, URL)
+            .replace("\"assets\":[", "\"assets\":[" + helper + ","));
+        assert r != null && r.url().equals(URL) && r.sha256().equals(SHA) : r;
+        assert Update.parse(api("v0.2.1", BODY, "lampa-mic-v0.2.1.apk", "sha256:" + SHA, mic)) == null : "the helper alone";
     }
 
     void testApi() {

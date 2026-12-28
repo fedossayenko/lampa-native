@@ -211,7 +211,7 @@ final class SearchScreen extends Main.Part {
                 m.ui.removeCallbacks(soon); // a search still pending would rebuild these under the film
                 if (theme == null && !m.kids) m.settings().edit().putString("searches",
                     Search.remember(m.settings().getString("searches", ""), asked)).apply(); // what was found
-                m.filmPage.showFilm(c, null);
+                m.filmPage.showFilm(c, null, "search");
             });
             row.addView(card);
         }
@@ -308,6 +308,6 @@ final class SearchScreen extends Main.Part {
                 v -> m.voiceSearch.ask(this, t, Search.different(t.ask(), List.copyOf(picked)))));
         }
         results.requestFocus(); // the first film (none: stays where it was)
-        if (a.open() && !cards.isEmpty()) m.filmPage.showFilm(cards.get(0), null);
+        if (a.open() && !cards.isEmpty()) m.filmPage.showFilm(cards.get(0), null, "voice");
     }
 }

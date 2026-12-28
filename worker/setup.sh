@@ -32,7 +32,8 @@ for alter in "ALTER TABLE intros ADD COLUMN recap_ms INTEGER" "ALTER TABLE foryo
     "ALTER TABLE recs ADD COLUMN name TEXT" "ALTER TABLE recs ADD COLUMN kids INTEGER" \
     "ALTER TABLE play_log ADD COLUMN audio TEXT" \
     "ALTER TABLE play_log ADD COLUMN lang TEXT" "ALTER TABLE play_log ADD COLUMN sub TEXT" \
-    "ALTER TABLE play_log ADD COLUMN speed REAL" "ALTER TABLE play_log ADD COLUMN error TEXT"; do
+    "ALTER TABLE play_log ADD COLUMN speed REAL" "ALTER TABLE play_log ADD COLUMN error TEXT" \
+    "ALTER TABLE play_log ADD COLUMN via TEXT" "ALTER TABLE play_log ADD COLUMN opened INTEGER"; do
     if ! out=$("${W[@]}" d1 execute "$db" --remote --yes --command "$alter" 2>&1) && ! grep -q "duplicate column" <<< "$out"; then
         echo "$out" >&2
         exit 1

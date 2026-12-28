@@ -124,11 +124,15 @@ class SourcesTest {
         assert Sources.best(List.of(disc, big), java.util.Set.of()) == null;
         Sources.Source cinema = new Sources.Source("c", 0, "Film.DCP.mov", List.of("Cinema"), "182 GB", 9, "x", List.of("RU"), 1, null, null);
         assert Sources.best(List.of(cinema, cached), java.util.Set.of()) == cached; // Zootopia 2's DCP master was picked biggest-first
-        assert Kids.pick(List.of(cinema, cached), "c", java.util.Set.of()) == cached; // nor when it is the one remembered
+        assert Kids.pick(List.of(cinema, cached), "c", java.util.Set.of(), "RU") == cached; // nor when it is the one remembered
         Sources.Source stereo = new Sources.Source("s", 0, "TheHouseOfMagic(2013)3D-halfOU.mkv", List.of("3D", "1080p"), "30 GB",
             9, "x", List.of("RU"), 1, null, null);
         assert Sources.best(List.of(stereo, cached), java.util.Set.of()) == cached : "The House of Magic's 3D releases were tried first";
-        assert Kids.pick(List.of(stereo, cached), "s", java.util.Set.of()) == cached && !Sources.autoplays(stereo, true, "s", java.util.Set.of());
+        assert Kids.pick(List.of(stereo, cached), "s", java.util.Set.of(), "RU") == cached && !Sources.autoplays(stereo, true, "s", java.util.Set.of());
+        Sources.Source bootleg = new Sources.Source("b", 0, "Film.2026.mkv", List.of("Bootleg", "1080p"), "40 GB", 9, "x",
+            List.of("RU"), 1, null, null);
+        assert Sources.best(List.of(bootleg, cached), java.util.Set.of()) == cached && !Sources.autoplays(bootleg, true, "b", java.util.Set.of())
+            : "the worker's Bootleg badge: never picked for anyone";
         // /play refused it as a disc's stream (422) after the page picked it: ▶ Play lists the sources instead. Keyed by
         // torrent and file: the pack's other files aren't refused
         java.util.Set<String> refused = java.util.Set.of(Sources.refusal("c", 0));
@@ -244,6 +248,10 @@ class SourcesTest {
         Sources.Source disc = new Sources.Source("d", 0, "Film.ISO", List.of("4K", "Disc"), "60 GB", 9, "Rutracker",
             List.of("EN"), 1, null, null);
         assert !Sources.readsAudio(disc, false, null, 1) : "a disc has no MKV or MP4 to read";
+        Sources.Source bootleg = new Sources.Source("b", 0, "Film.2026.TELESYNC.mkv", List.of("Bootleg", "1080p"), "4 GB", 9,
+            "Rutracker", List.of("RU"), 1, null, null);
+        assert Sources.readsAudio(bootleg, false, null, 1) && Sources.plays(bootleg) && !Sources.picked(bootleg)
+            : "a bootleg's .mkv plays and is read (its chips, chosen by hand), never picked";
         assert !Sources.readsAudio(new Sources.Source("h", 0, "", List.of(), "", 0, "", List.of(), 0, null, null), false,
             null, 1) : "cached only";
         Sources.Source spaced = new Sources.Source("h", 2, "Дюна 2 [4K].mkv", List.of(), "", 0, "", List.of(), 1, null, null);

@@ -5,12 +5,44 @@ import org.json.JSONObject;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 
 class VoiceTest {
     void testKey() {
         assert Voice.isKey(322) && Voice.isKey(84) && Voice.isKey(231) : "Fire OS's ALEXA, SEARCH, VOICE_ASSIST";
         assert !Voice.isKey(82) && !Voice.isKey(4) : "MENU and BACK stay theirs";
+    }
+
+    // Fire OS revokes RECORD_AUDIO from sideloaded apps daily and Android kills the app it revokes from: only the
+    // helper (Mic) asks for it.
+    void testMicInItsOwnApp() throws Exception {
+        String asks = "<uses-permission android:name=\"android.permission.RECORD_AUDIO\" />";
+        assert !Files.readString(Path.of("app/AndroidManifest.xml")).contains(asks) : "the revoke would kill the app";
+        assert Files.readString(Path.of("app/mic/AndroidManifest.xml")).contains(asks);
+    }
+
+    // The home server's last answer: "up" kept 3 minutes, "down" only 30 s (a computer waking, Wi-Fi coming back).
+    void testHomeFreshness() {
+        assert Voice.homeOld(0, false, 1_000) && Voice.homeOld(0, true, 1_000) : "not asked yet";
+        assert !Voice.homeOld(10_000, true, 10_000 + 179_000) && Voice.homeOld(10_000, true, 10_000 + 181_000);
+        assert !Voice.homeOld(10_000, false, 10_000 + 29_000) && Voice.homeOld(10_000, false, 10_000 + 31_000) : "down: asked again soon";
+        assert !Voice.homeSkip(0, false, 1_000) : "not asked yet: tried";
+        assert Voice.homeSkip(10_000, false, 10_000 + 29_000) : "a fresh down: fails at once";
+        assert !Voice.homeSkip(10_000, false, 10_000 + 31_000) : "an old down (Wi-Fi came up an hour later): tried";
+        assert !Voice.homeSkip(10_000, true, 10_000 + 10 * 60_000) : "up, however old: tried";
+        assert Voice.homeConnectMs(0, false) == 5000 : "not asked yet: a computer just woken gets its 5 s";
+        assert Voice.homeConnectMs(10_000, true) == 5000 : "up: 5 s";
+        assert Voice.homeConnectMs(10_000, false) == 1000 : "down, of any age: 1 s";
+        assert Voice.HOME_PROBE_MS == 5000 && Voice.HOME_WAIT_MS == 1000 : "the background check waits for nobody; askHome ~1 s";
+    }
+
+    // No helper (an in-app update installs only lampa-native-*.apk): the press names the file to put on.
+    void testMicMissing() {
+        assert Voice.micMissing("1.4").contains("lampa-mic-v1.4.apk") && Voice.micMissing("v1.4").contains("lampa-mic-v1.4.apk")
+            : Voice.micMissing("1.4");
+        assert Voice.micMissing(null).contains("lampa-mic-<tag>.apk") && Voice.micMissing("").contains("tools/install.sh");
     }
 
     // A WAV that Nova-3 reads: 16 kHz, mono, 16-bit, the data's own length (the buffer may be bigger).

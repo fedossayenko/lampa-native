@@ -28,6 +28,38 @@ final class Voice {
     static final int MAX_MS = 15000;
     static final int KEYCODE_ALEXA = 322; // Fire OS's own code for the voice button (its key policy's log)
 
+    // How long the home server's last answer stands (Main.homeLooksUp; askedAt and now: elapsedRealtime, 0 not asked): an
+    // "up" for minutes, a "down" much less, as a computer waking or Wi-Fi coming back shouldn't lose Claude for long.
+    static final long HOME_UP_MS = 3 * 60_000, HOME_DOWN_MS = 30_000;
+
+    static boolean homeOld(long askedAt, boolean answers, long now) {
+        return askedAt == 0 || now - askedAt > (answers ? HOME_UP_MS : HOME_DOWN_MS);
+    }
+
+    // Main.askHome fails at once only on a "down" still standing; an old one (Wi-Fi was coming up, the computer woke) is
+    // tried again, its own short connection (homeConnectMs) the answer.
+    static boolean homeSkip(long askedAt, boolean answers, long now) {
+        return !answers && !homeOld(askedAt, false, now);
+    }
+
+    // How long askHome's connection may take: 5 s while it answered or isn't asked yet (a computer just woken or busy took
+    // over 1.5 s); 1 s after a "down" of any age, as voice and themes wait for it (a LAN server answers in ms).
+    static int homeConnectMs(long askedAt, boolean answers) {
+        return askedAt != 0 && !answers ? 1000 : 5000;
+    }
+
+    // The background check (Main.askHomeUp) waits for nobody: HOME_PROBE_MS to connect, a connection made is "up" even
+    // if the answer is slow (a busy computer stays up). askHome waits HOME_WAIT_MS at most for one under way.
+    static final int HOME_PROBE_MS = 5000, HOME_WAIT_MS = 1000;
+
+    // A voice press with no helper (Mic.MISSING: as after Settings → Update, which installs only lampa-native-*.apk): the
+    // file to put on, from this version's release (version: this app's versionName; null: not known).
+    static String micMissing(String version) {
+        String tag = version == null || version.isEmpty() ? "<tag>" : "v" + Update.shown(version);
+        return "Voice needs Lampa Native Mic, an app of its own: install lampa-mic-" + tag
+            + ".apk from this version's release, or run tools/install.sh.";
+    }
+
     // What the home server (Claude for voice search and Story so far, plain http on the home network) gets instead of
     // the play token: {X-Home-Time, X-Home-Sig}, the time in ms and HMAC-SHA256(token, "home\n" + time + "\n" + body)
     // in hex. It opens nothing at the worker if read on the way, and the server takes a request within 60 s of its time

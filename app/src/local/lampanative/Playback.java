@@ -59,10 +59,13 @@ final class Playback extends Main.Part {
         if (m.kids && !m.kidsScreen.mayPlay(c)) return; // Continue's too: checked, and time left today
         m.asking = true;
         String key = Timeline.key(f, season, episode);
-        // Kids mode: no point of the household's, no play log row (the worker's &kids), no Ask about this moment
+        // Kids mode: no point of the household's, no play log row (the worker's &kids), no Ask about this moment; nor
+        // while the home server isn't answering (the Ask couldn't): DDD's own player then
+        boolean ask = !m.kids && m.homeLooksUp();
         String path = Timeline.playPath(hash, fileIdx, name, m.kids ? "" : key, season > 0 ? Timeline.original(f) : null)
-            + (m.kids ? "&kids=1" : Timeline.playLog(Timeline.card(c), f.name(), season, episode)
-                + (m.homeServer.isEmpty() ? "" : "&ask=1")) // a film's /stream address, for Ask about this moment
+            + (m.kids ? "&kids=1" : Timeline.playLog(Timeline.card(c), f.name(), season, episode, m.cameFrom(),
+                Timeline.openedS(m.playedOnce, m.openedAt, SystemClock.elapsedRealtime()))
+                + (ask ? "&ask=1" : "")) // a film's /stream address, for Ask about this moment
             + (fromMs >= 0 ? "&from=" + fromMs / 1000 : ""); // the play log's start
 
         waiting("Getting the link…");
@@ -83,6 +86,7 @@ final class Playback extends Main.Part {
                 Answer a = m.ask(path, null);
                 Timeline.Link l = Timeline.link(a.code(), a.body());
                 if (l.url() != null) {
+                    m.playedOnce = true; // the worker logged it
                     Map<String, String> skips = Map.of();
                     try { // a second more at most: no skip button beats a late film
                         if (skipsAsked != null) {
@@ -129,7 +133,7 @@ final class Playback extends Main.Part {
                         }
                         startPlayer(l.url(), f.heading(season, episode), m.kids ? Kids.audio(m.kidsScreen.langs())
                             : Sources.audio(m.langs()), new Timeline.Playing(key, Timeline.card(c), season, episode, startMs,
-                            playlist), titles, stills, overviews, skip, m.kids || m.homeServer.isEmpty() ? null : Ask.film(f, c, l.stream()));
+                            playlist), titles, stills, overviews, skip, ask ? Ask.film(f, c, l.stream()) : null);
 
                     });
                     return;
@@ -230,7 +234,7 @@ final class Playback extends Main.Part {
         i.putExtra("return_progress", true); // our DDD fork: the position while it plays too (Progress)
         // our DDD fork: the playing time left today, then it closes with end_by "limit"
         if (m.kids) i.putExtra("stop_after_ms", m.kidsScreen.left());
-        if (film != null && !m.homeServer.isEmpty()) { // our DDD fork: Ask about this moment
+        if (film != null) { // our DDD fork: Ask about this moment (null: none, play() says)
             i.putExtra("ask_intent", askIntent(film));
             // its activity that alone carries Fire TV's can_accept_voice_input: the mic key comes to it, not Alexa
             i.setComponent(new ComponentName(DDD, DDD + ".ui.PlayerAskActivity"));

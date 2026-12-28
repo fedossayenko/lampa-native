@@ -231,10 +231,33 @@ class TimelineTest {
         assert Timeline.Playing.of(null) == null;
     }
 
-    // The play log's fields after the release: the card, the name (encoded), an episode's numbers.
+    // The play log's fields after the release: the card, the name (encoded), an episode's numbers, where it was played
+    // from and the first play's seconds since the start.
     void testPlayLog() {
-        assert Timeline.playLog("movie_155", "The Dark Knight", 0, 0).equals("&card=movie_155&title=The+Dark+Knight");
-        assert Timeline.playLog("tv_1399", "A & B", 2, 7).equals("&card=tv_1399&title=A+%26+B&s=2&e=7");
+        assert Timeline.playLog("movie_155", "The Dark Knight", 0, 0, "", -1).equals("&card=movie_155&title=The+Dark+Knight");
+        assert Timeline.playLog("tv_1399", "A & B", 2, 7, "", -1).equals("&card=tv_1399&title=A+%26+B&s=2&e=7");
+        assert Timeline.playLog("movie_155", "X", 0, 0, "home:Netflix Top 10", 42)
+            .equals("&card=movie_155&title=X&via=home%3ANetflix+Top+10&opened=42") : "where from, and the first play's gap";
+    }
+
+    // &opened: whole seconds since the start, the first play only; no start (0) sends none, never the clock's own count.
+    void testOpenedSeconds() {
+        assert Timeline.openedS(false, 5_000, 47_999) == 42;
+        assert Timeline.openedS(true, 5_000, 47_999) == -1 : "a second play";
+        assert Timeline.openedS(false, 0, 1_800_000_000_000L) == -1 : "no start: not 1.8e9 s (the worker drops it)";
+        assert Timeline.openedS(false, 5_000, 4_000) == -1;
+    }
+
+    // via: a page's top level's opener first, then the lower levels' in Main's order, then the Home card the page came
+    // from; on Home only the ≡ card's row (a page left open under nothing doesn't count).
+    void testCameFrom() {
+        java.util.List<String> lower = java.util.Arrays.asList(null, "history", "film:more");
+        assert Timeline.cameFrom(true, "search", lower, "home:For you", "home:Top 10").equals("search");
+        assert Timeline.cameFrom(true, null, lower, "home:For you", "home:Top 10").equals("history") : "the first lower one known";
+        assert Timeline.cameFrom(true, null, java.util.Arrays.asList(null, null), "home:For you", "home:Top 10").equals("home:For you");
+        assert Timeline.cameFrom(true, null, java.util.List.of(), null, "home:Top 10").isEmpty() : "not the ≡ card's under a page";
+        assert Timeline.cameFrom(false, "search", lower, "home:For you", "home:Top 10").equals("home:Top 10");
+        assert Timeline.cameFrom(false, null, java.util.List.of(), null, null).isEmpty();
     }
 
     // DDD's answer says how it ended; a report while it plays doesn't.

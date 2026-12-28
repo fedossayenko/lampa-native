@@ -448,6 +448,28 @@ test('sources: none of the first 6 cached → best: the biggest cached one of th
   assert.equal((await (await streams('movie/tt1?lang=RU,UA&from=6')).json()).best, undefined, 'the first page\'s only');
 });
 
+// Kids' Play reads the first page only: &heard=<lang> brings the best of the rest whether or not a row there plays.
+test('sources &heard: best = the one last played, else the biggest heard in that language, else unknown tracks, else the biggest', async () => {
+  const e = { ...streamsEnv, DB: d1() };
+  // the rest by size: 7 (9 GB), 2 (7), 11 (5), 0 (3), 9, 5; TorBox has 4 (first page), 2, 11 and 0
+  e.DB.raw.prepare('INSERT INTO audio (hash, tracks, t) VALUES (?, ?, 1)').run(hash(0), '[["UA","DD",6,0,""],["RU","DD",6,0,""]]');
+  const cached = { success: true, data: [4, 2, 11, 0].map((i) => ({ hash: hash(i) })) };
+  const best = async (q) => {
+    tmdbAnswers({ ...fifteen, '/v1/api/torrents/checkcached': cached });
+    return (await (await streams(`movie/tt1?lang=RU${q}`, e)).json()).best?.[0];
+  };
+  assert.equal(await best(''), undefined, 'not Kids: a cached one among the first 6, no best');
+  assert.equal(await best('&heard=RU'), hash(0), 'heard in RU, smaller than 2 and 11 (tracks not known)');
+  assert.equal(await best('&heard=BG'), hash(2), 'none heard in BG: the biggest whose tracks aren\'t known');
+  assert.equal(await best('&heard=RU&prefer=' + hash(11)), hash(11), 'the one last played');
+  assert.equal(await best(`&heard=RU&prefer=${hash(11)}&not=${hash(11)}/0,x/1`), hash(0), 'the one last played, refused');
+  assert.equal(await best(`&heard=RU&not=${hash(0)}/0&not=${hash(2)}/0`), hash(11), 'refused ones (repeated): skipped');
+  e.DB.raw.prepare('INSERT INTO audio (hash, tracks, t) VALUES (?, ?, 1), (?, ?, 1)').run(hash(2), '[["RU","DD",6,0,""]]', hash(11),
+    '[["RU","DD",6,0,""]]');
+  assert.equal(await best('&heard=BG'), hash(2), 'all known, none in BG: the biggest');
+  assert.equal(await best('&heard=RU&from=6'), undefined, 'the first page\'s only');
+});
+
 test('sources: from=6 reuses from=0\'s TorBox answer kept at the edge; rows it didn\'t check are checked', async () => {
   const stored = new Map();
   globalThis.caches = { default: {
@@ -667,6 +689,38 @@ test('disc files and 3D: an .m2ts or a .vob is a Disc, a .ts isn\'t; halfOU/HSBS
     'the ones that play first, whatever their size');
 });
 
+// Bootlegs (a cinema camera, a telecine, a screener) play, but are never picked for anyone: badged "Bootleg" from either
+// name, and not the worker's best. Kids mode's first pick was a TELECINE .avi.
+test('bootlegs: either name says it, a short tag only in capitals, a file\'s .ts isn\'t one; never the best', async () => {
+  const row = (title, filename, i, size = 30 - i) => ({ name: 'Torrentio\n1080p', title: `${title}\n👤 1 💾 ${size} GB ⚙️ x`,
+    infoHash: hash(300 + i), behaviorHints: { filename } });
+  const cases = [
+    ['Film.2026.Pa.TELECINE', 'Film.2026.Pa.TELECINE.avi', true],
+    ['Film 2026 TELESYNC', 'Film.2026.mkv', true], // the torrent's name says it, the file's doesn't
+    ['Film.2026.1080p.TS', undefined, true], // no file name: the torrent's last tag kept
+    ['Film.2026.CAM', undefined, true],
+    ['Film.2026.HDTS.x264-GRP', undefined, true],
+    ['Film 2026 CAMRip', 'Film.2026.CAMRip.avi', true],
+    ['Film.2026.DVDScr', 'Film.2026.DVDScr.avi', true],
+    ['Cam.2018.1080p.WEB-DL', 'Cam.2018.1080p.WEB-DL.mkv', false], // a title
+    ['Film.2026.HDTV', 'Film.2026.TS', false], // an MPEG-TS file
+    ['Film.2026.BluRay.DTS-HD', 'Film.2026.BluRay.DTS-HD.mkv', false],
+    ['Scream.2022.1080p', 'Scream.2022.1080p.mkv', false],
+  ];
+  for (const [i, [title, filename, bootleg]] of cases.entries()) {
+    tmdbAnswers({ '/stream/movie/tt1.json': { streams: [row(title, filename, i)] } });
+    const [r] = (await (await streams('movie/tt1', env)).json()).streams;
+    assert.equal(r[3].includes('Bootleg'), bootleg, title);
+  }
+  // past the first rows TorBox has a bootleg (bigger) and a plain one: the plain one is the best
+  tmdbAnswers({ '/stream/movie/tt1.json': { streams: [...Array(6)].map((_, i) => row(`Film.2026.1080p.${i}`, undefined, 20 + i, 50 - i))
+    .concat([row('Film.2026.TELECINE', undefined, 30, 9), row('Film.2026.720p', undefined, 31, 5)]) },
+  '/v1/api/torrents/checkcached': { success: true, data: [{ hash: hash(330) }, { hash: hash(331) }] } });
+  const body = await (await streams('movie/tt1')).json();
+  assert.equal(body.best?.[0], hash(331));
+  assert.ok(!body.best[3].includes('Bootleg'));
+});
+
 // Play: a TorBox link for one file of a torrent, for DDD. Only with the stick's token: the route adds torrents to
 // the TorBox account and hands out its download links.
 const playEnv = { ...streamsEnv, PLAY_TOKEN: 'stick-token' };
@@ -803,6 +857,7 @@ function d1() {
   db.exec(readFileSync(new URL('./kids.sql', import.meta.url), 'utf8'));
 
   db.exec(readFileSync(new URL('./notes.sql', import.meta.url), 'utf8'));
+  db.exec(readFileSync(new URL('./health.sql', import.meta.url), 'utf8'));
 
   const stmt = (sql, args = []) => ({
     bind: (...a) => stmt(sql, a),
@@ -3656,17 +3711,19 @@ test('voice/find: the model\'s answer in OpenAI\'s shape (choices) is read too; 
 });
 
 // The play log: a row a play, moved on by DDD's reports; a playlist's next episode a row of its own.
-test('plays: Play logs the title, the release and its file; reports move it on; DDD\'s answer says how it ended', async () => {
+test('plays: Play logs the title, the release, its file and where it came from; reports move it on; DDD\'s answer says how it ended', async () => {
   torbox({ ...ready, 'mylist?id': { success: true, data: { ...pack, name: 'Show.S01.1080p.WEB-DL' } } });
   const e = tlEnv();
   await postTimeline(e, [{ hash: '77', time: 600, duration: 3000, percent: 20, card: 'tv_5' }]); // an earlier evening's point
-  const res = await worker.fetch(new Request(`https://w/play/${H}?file=1&name=Show.S01E02.mkv&tl=77&card=tv_5&title=Show&s=1&e=2`,
+  const res = await worker.fetch(new Request(`https://w/play/${H}?file=1&name=Show.S01E02.mkv&tl=77&card=tv_5&title=Show&s=1&e=2`
+    + '&via=home%3ANetflix+Top+10&opened=42',
     { headers: stick }), e);
   assert.equal(res.status, 200);
   const logged = () => e.DB.raw.prepare('SELECT * FROM play_log ORDER BY id').all()
     .map(({ id, t, updated, audio, lang, sub, speed, error, ...r }) => r); // what DDD played: its own test
   assert.deepEqual(logged(), [{ tl: '77', card: 'tv_5', title: 'Show', season: 1, episode: 2, hash: H,
-    release: 'Show.S01.1080p.WEB-DL', file: 'Show.S01E02.mkv', start: 600, time: null, duration: null, percent: null, end_by: null }]);
+    release: 'Show.S01.1080p.WEB-DL', file: 'Show.S01E02.mkv', start: 600, time: null, duration: null, percent: null, end_by: null,
+    via: 'home:Netflix Top 10', opened: 42 }]);
   await postTimeline(e, [{ hash: '77', time: 900, duration: 3000, percent: 30, card: 'tv_5', season: 1, episode: 2 }]);
   await postTimeline(e, [{ hash: '77', time: 960, duration: 3000, percent: 32, card: 'tv_5', season: 1, episode: 2, end: 'user' }]);
   assert.deepEqual(logged().map((r) => [r.time, r.percent, r.end_by]), [[960, 32, 'user']]);
@@ -3674,7 +3731,8 @@ test('plays: Play logs the title, the release and its file; reports move it on; 
   await postTimeline(e, [{ hash: '78', time: 120, duration: 3000, percent: 4, card: 'tv_5', season: 1, episode: 3 }]);
   await postTimeline(e, [{ hash: '78', time: 3000, duration: 3000, percent: 100, card: 'tv_5', season: 1, episode: 3, end: 'completion' }]);
   assert.deepEqual(logged().slice(1), [{ tl: '78', card: 'tv_5', title: 'Show', season: 1, episode: 3, hash: H,
-    release: 'Show.S01.1080p.WEB-DL', file: null, start: 0, time: 3000, duration: 3000, percent: 100, end_by: 'completion' }]);
+    release: 'Show.S01.1080p.WEB-DL', file: null, start: 0, time: 3000, duration: 3000, percent: 100, end_by: 'completion',
+    via: null, opened: null }]); // DDD's choice, not the app's
   // Lampa's points are resume points only; a point of no play here (none in 12 hours, no card) logs nothing
   await postTimeline(e, [{ hash: '77', time: 2000, duration: 3000, percent: 66, updated: Date.now() + 5000 }], lampa);
   await postTimeline(e, [{ hash: '90', time: 100, duration: 1000, percent: 10 }]);
@@ -3684,6 +3742,7 @@ test('plays: Play logs the title, the release and its file; reports move it on; 
   torbox(ready);
   const plays = await (await worker.fetch(new Request('https://w/plays?n=1', { headers: stick }), e)).json();
   assert.deepEqual(plays.plays.map((p) => p.tl), ['78']);
+  assert.ok('via' in plays.plays[0] && 'opened' in plays.plays[0]);
   assert.equal((await worker.fetch(new Request('https://w/plays', { headers: lampa }), e)).status, 403);
 });
 
@@ -3989,6 +4048,24 @@ test('kids: a page of films is listed, each one\'s US rating and dubs asked: Bul
   assert.deepEqual(asked.map((u) => new URL(u).searchParams.get('page')), ['5', '6', '7', '1']); // the next list's 1st
 });
 
+test('kids: a dub only in bootlegs (a TELECINE torrent, a TELESYNC file) is no dub: Kids\' Play never picks one', async () => {
+  const e = kidsEnv();
+  withTracker({
+    'discover/movie': { results: [listedFilm(10, 'Hexed'), listedFilm(11, 'Film', { popularity: 50 })] },
+    'movie/10': usFilm('PG'), 'movie/11': { ...usFilm('G'), imdb_id: 'tt2' },
+    '/api/torrents': [kz(40, 'Hexed.2016.TELECINE.BGAUDIO', 'Hexed / Омагьосан (2016)'), kz(41, 'Film.2016.1080p.BGAUDIO', 'Film / Филм (2016)')],
+    '/v1/api/torrents/checkcached': { success: true, data: [] },
+    '/stream/movie/tt1.json': { streams: [{ ...tio(1, 3, ''), title: 'Hexed.2016.1080p\n👤 5 💾 2 GB ⚙️ X\n🇷🇺',
+      behaviorHints: { filename: 'Hexed.2016.TELESYNC.mkv' } }, { ...tio(2, 3, ''), title: 'Hexed 2016 CAM\n👤 5 💾 2 GB ⚙️ X\n🇷🇺' }] },
+    '/stream/movie/tt2.json': { streams: [{ ...tio(3, 3, ''), title: 'Film.2016.1080p\n👤 5 💾 2 GB ⚙️ X\n🇷🇺' }] },
+  }, { 40: 4, 41: 4 });
+  e.DB.raw.prepare("INSERT INTO kids_titles (type, id, card, words, pop, ok, bg, ru, checked, t) VALUES ('movie', 10, ?, ' ', 90, 1, 1, 1, 0, 1)")
+    .run(JSON.stringify([10, 'movie', 'Hexed', '2016'])); // marked by a bootleg before
+  await kidsRefresh(e, kidsHour(0));
+  assert.deepEqual([kidsRow(e, 10).bg, kidsRow(e, 10).ru], [0, 0]);
+  assert.deepEqual([kidsRow(e, 11).bg, kidsRow(e, 11).ru], [1, 1]);
+});
+
 test('kids: rated for kids only: every US rating a kids\' one; none, NR, PG-13, R or TV-14 closes it, also later', async () => {
   const e = kidsEnv();
   const films = { 1: ['PG'], 2: ['PG', 'PG-13'], 3: ['NR'], 4: [], 5: ['R'], 6: ['G', 'G'] };
@@ -4027,9 +4104,12 @@ test('kids: what can\'t be asked stays as it was, is not shown before, and never
   };
   withTracker(answers, null); // neither TorBox nor the tracker answers: can't tell
   kidsSettled(e);
-  await kidsRefresh(e, kidsHour(0));
+  const res = await kidsRefresh(e, kidsHour(0));
+  assert.deepEqual([res.status, await res.text()], [500, '1 failed: movie 1: TMDB 500'], 'the job\'s failure (health)');
   assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8].map((id) => kidsRow(e, id).asked), [1, 1, 1, 1, 1, 1, 0, 0], '6 a run, the popular first');
   assert.deepEqual(kidsRow(e, 1), { type: 'movie', ok: null, bg: null, ru: null, named: null, asked: 1 });
+  assert.equal(e.DB.raw.prepare('SELECT checked FROM kids_titles WHERE id = 1').get().checked, kidsHour(0) - 13 * 24 * HOUR,
+    'the failed one: due again in a day, not two weeks on');
   assert.deepEqual([kidsRow(e, 2).ok, kidsRow(e, 2).bg, kidsRow(e, 2).ru], [1, null, null]);
   await kidsRefresh(e, kidsHour(1));
   assert.equal(kidsRow(e, 7).asked, 1, 'the failed one doesn\'t hold the queue');
@@ -4040,6 +4120,31 @@ test('kids: what can\'t be asked stays as it was, is not shown before, and never
   withTracker({ ...answers, '/v1/api/torrents/checkcached': { success: true, data: [] } }, { 40: 0 }); // nobody has it any more
   await kidsRefresh(e, kidsHour(0) + 30 * 24 * HOUR);
   assert.equal(kidsRow(e, 2).bg, 0);
+});
+
+test('kids: six titles that always fail don\'t take every run: the next hour asks the others', async () => {
+  const e = kidsEnv();
+  const answers = { 'discover/movie': { results: [1, 2, 3, 4, 5, 6, 7, 8].map((id) => listedFilm(id, 'Film', { popularity: 10 - id })) },
+    'movie/7': usFilm('G'), 'movie/8': usFilm('G') }; // 1-6: TMDB fails every time
+  withTracker(answers, null);
+  kidsSettled(e);
+  await kidsRefresh(e, kidsHour(0));
+  await kidsRefresh(e, kidsHour(1));
+  assert.deepEqual([kidsRow(e, 7).ok, kidsRow(e, 8).ok], [1, 1], 'asked in the second hour, behind none of the failed');
+});
+
+test('kids: TMDB down: the run fails (count, first error), the titles are due again in a day; a title gone (404) is closed', async () => {
+  const e = kidsEnv();
+  e.SELF = { fetch: (url, init) => worker.fetch(new Request(url, init), e) };
+  kidsSettled(e);
+  for (const id of [1, 2]) e.DB.raw.prepare("INSERT INTO kids_titles (type, id, card, words, pop, t) VALUES ('movie', ?, ?, ' ', 1, 1)").run(id, JSON.stringify([id, 'movie', 'Film', '2016', '/a.jpg', 70, '']));
+  globalThis.fetch = async (url) => new Response('{}', { status: new URL(url).pathname === '/3/movie/2' ? 404 : 500 });
+  const res = await kidsRefresh(e, kidsHour(0));
+  assert.equal(res.status, 500);
+  assert.match(await res.text(), /^2 failed: discover\/movie TMDB 500/, 'the list page and movie 1');
+  assert.deepEqual([kidsRow(e, 1).asked, kidsRow(e, 1).ok], [1, null], 'TMDB failing: due again in a day');
+  assert.equal(e.DB.raw.prepare('SELECT checked FROM kids_titles WHERE id = 1').get().checked, kidsHour(0) - 13 * 24 * HOUR);
+  assert.deepEqual([kidsRow(e, 2).asked, kidsRow(e, 2).ok], [1, 0], 'gone from TMDB: closed, stamped');
 });
 
 test('kids: a new table, or a row\'s worth never asked, lists 4 pages and asks 24 a run, 6 at once, 35 subrequests at most; then 1 and 6', async () => {
@@ -4383,6 +4488,15 @@ test('curator: the model chooses from the candidates only; each once, 2 a franch
   assert.deepEqual(shown['Because you loved Knives Out'], [103, 104, 105, 106, 107], 'each card once on Home');
 });
 
+test('curator: a model giving no rows fails the run (job() records it) after the rows of every account are written', async () => {
+  const e = curatorEnv({ AI: { async run() { return { response: '{}' }; } } });
+  globalThis.fetch = async () => new Response('down', { status: 500 });
+  const res = await curate(e);
+  assert.deepEqual([res.status, await res.text()], [500, 'no rows for 1: 42:7 (workers-ai: 2 chars)']);
+  const row = e.DB.raw.prepare('SELECT rows, pool FROM curated WHERE who = ?').get('42:7');
+  assert.ok(row.rows === null && JSON.parse(row.pool).length > 0, 'its candidates kept, no rows');
+});
+
 test('curator: Anthropic\'s Messages API when the worker has ANTHROPIC_API_KEY (Haiku), else or on its failure Workers AI', async () => {
   const sent = [];
   let status = 200;
@@ -4609,4 +4723,106 @@ test('curator: nightly, or each hour until rows are made; no Watch again', async
   assert.equal(row().t, t, 'rows made: the other hours skip the rebuild');
   await curate(e, Date.UTC(2026, 11, 29, 2, 23));
   assert.ok(row().t > t, 'the night\'s hour rebuilds');
+});
+
+// health.sql: each scheduled job's last good run or its failures, one row a name; /play, addon and TorBox failures.
+test('health: a job\'s last good run or its failures counted on one row, with the text; /play, addon, TorBox; read in /plays', async () => {
+  const e = { ...playEnv, DB: d1() };
+  e.DB.raw.prepare("INSERT INTO uhd (type, id, t, pos) VALUES ('movie', 1, 1, 1)").run(); // not New in 4K's run
+  const row = (name) => ({ ...e.DB.raw.prepare('SELECT ok > 0 AS ok, error, errors FROM health WHERE name = ?').get(name) });
+  const run = () => worker.scheduled({ cron: '23 * * * *', scheduledTime: Date.UTC(2026, 9, 31, 5, 23) }, e);
+  e.SELF = { fetch: async (url) => (String(url).includes('curate') ? new Response('Worker exceeded CPU', { status: 503 })
+    : new Response(null, { status: 204 })) };
+  tmdbAnswers({});
+  await run();
+  await run();
+  assert.deepEqual(row('curate'), { ok: null, error: '503 Worker exceeded CPU', errors: 2 }, 'one row, counted');
+  for (const name of ['foryou', 'top10', 'kids', 'follows']) assert.deepEqual(row(name), { ok: 1, error: null, errors: 0 }, name);
+  // the worker's own call failing in itself: its own text
+  e.SELF = { fetch: (url, init) => worker.fetch(new Request(url, init), e) };
+  e.DB.raw.exec('DROP TABLE kids_titles');
+  await run();
+  assert.match(row('kids').error, /^500 .*no such table: kids_titles/);
+  assert.equal(row('kids').ok, 1, 'the last good run stays');
+
+  torbox({}); // TorBox down
+  const play = () => worker.fetch(new Request(`https://w/play/${H}?file=1`, { headers: stick }), e);
+  assert.equal((await play()).status, 502);
+  assert.deepEqual(row('torbox'), { ok: null, error: '500 createtorrent', errors: 1 });
+  assert.deepEqual(row('play'), { ok: null, error: 'TorBox 500', errors: 1 });
+  torbox({ createtorrent: { success: false, detail: 'Your plan allows 10 active.' }, mylist: { success: true, data: [] } });
+  assert.equal((await play()).status, 502);
+  assert.deepEqual(row('play'), { ok: null, error: 'Your plan allows 10 active.', errors: 2 }, 'a refusal');
+  globalThis.fetch = async () => new Response('slow down', { status: 429 });
+  assert.equal((await worker.fetch(new Request('https://w/streams/movie/tt1', { headers: stick }), e)).status, 502);
+  assert.deepEqual(row('addon'), { ok: null, error: '429', errors: 1 });
+
+  const { health } = await (await worker.fetch(new Request('https://w/plays', { headers: stick }), e)).json();
+  assert.deepEqual(health.map((h) => h.name), ['addon', 'curate', 'follows', 'foryou', 'kids', 'play', 'top10', 'torbox']);
+});
+
+// The jobs that go on past a failed TMDB or CUB answer still record it (failedJob), after their writes.
+test('health: TMDB down → titles, For you and follows failed, not a good run; CUB down → New in 4K', async () => {
+  const e = { ...playEnv, DB: d1() };
+  e.DB.raw.prepare("INSERT INTO uhd (type, id, t, pos) VALUES ('movie', 1, 1, 1)").run(); // not New in 4K's run
+  e.DB.raw.prepare("INSERT INTO grades (who, card, t, v) VALUES ('42:7', 'movie_2', 1, '{\"g\":2}')").run();
+  e.DB.raw.prepare("INSERT INTO follows (who, person, name, coming, known, t) VALUES ('42:7', 5, 'Ann', '[]', '[]', 1)").run();
+  const row = (name) => ({ ...e.DB.raw.prepare('SELECT ok > 0 AS ok, error, errors FROM health WHERE name = ?').get(name) });
+  globalThis.fetch = async () => new Response('down', { status: 500 });
+  const hour = Date.UTC(2026, 9, 31, 5, 23);
+  await worker.scheduled({ cron: '23 * * * *', scheduledTime: hour }, e);
+  await worker.scheduled({ cron: '7 3 * * *' }, e);
+  await worker.scheduled({ cron: '37 3 * * *' }, e);
+  assert.deepEqual(row('foryou'), { ok: null, error: '1 failed: movie_2 TMDB 500', errors: 1 });
+  assert.deepEqual(row('follows'), { ok: null, error: '1 failed: person 5 TMDB 500', errors: 1 });
+  assert.equal(e.DB.raw.prepare('SELECT t FROM follows').get().t, hour, 'its writes done: asked again tomorrow');
+  assert.deepEqual(row('titles en-US'), { ok: null, error: '45 failed: discover/movie TMDB 500', errors: 1 });
+  assert.deepEqual(row('titles ru-RU'), { ok: null, error: '45 failed: discover/movie TMDB 500', errors: 1 });
+  await worker.scheduled({ cron: '23 * * * *', scheduledTime: Date.UTC(2026, 9, 31, 4, 23) }, e); // New in 4K's hour
+  assert.deepEqual(row('uhd'), { ok: null, error: '5 failed: CUB movie page 1: 500', errors: 1 });
+});
+
+test('health: TorBox\'s plan read each night and by Settings; /mine says the days left, a week or fewer', async () => {
+  const e = { ...mineEnv(), TORBOX_API_KEY: 'k', PLAY_TOKEN: 'stick-token' };
+  let me = { plan: 2, premium_expires_at: new Date(Date.now() + 2.5 * 86400e3).toISOString() };
+  const tb = () => {
+    globalThis.fetch = async (url) => (String(url).includes('/user/me') ? Response.json({ data: me })
+      : String(url).includes('mylist') ? Response.json({ data: [] }) : new Response('{}', { status: 404 }));
+  };
+  const days = async () => {
+    cub({ 'users/get': { user: { id: 42 } }, 'bookmarks/dump': cubDump([]) });
+    return (await (await getMine(e)).json()).torbox_days;
+  };
+  assert.equal(await days(), undefined, 'not read yet');
+  tb();
+  await worker.scheduled({ cron: '7 3 * * *' }, e);
+  assert.equal(e.DB.raw.prepare("SELECT ok > 0 AS ok FROM health WHERE name = 'plan'").get().ok, 1);
+  assert.equal(await days(), 3);
+  me = { ...me, premium_expires_at: new Date(Date.now() + 20 * 86400e3).toISOString() }; // renewed: Settings reads it
+  tb();
+  assert.equal((await worker.fetch(new Request('https://w/torbox', { headers: stick }), e)).status, 200);
+  assert.equal(await days(), undefined, 'three weeks off');
+  me = { ...me, premium_expires_at: new Date(Date.now() - 86400e3).toISOString() };
+  tb();
+  await worker.scheduled({ cron: '7 3 * * *' }, e);
+  assert.equal(await days(), 0, 'ended');
+  me = { plan: 0 }; // free: no end
+  tb();
+  await worker.scheduled({ cron: '7 3 * * *' }, e);
+  assert.equal(await days(), undefined);
+});
+
+// Cloudflare allows a request 32 Worker invocations (the cron's, its whole tree: each SELF call and the ones under it;
+// calls past 32 throw). The hourly run at its fullest (Kids mode's table filling: KIDS_FILL titles) stays at 30 or fewer.
+test('hourly cron: its whole tree\'s Worker invocations, counted, 30 at most of the 32 allowed', async () => {
+  const e = kidsEnv();
+  e.DB.raw.prepare("INSERT INTO uhd (type, id, t, pos) VALUES ('movie', 1, 1, 1)").run(); // not New in 4K's run
+  const own = [];
+  e.SELF = { fetch: (url, init) => (own.push(new URL(url).pathname), worker.fetch(new Request(url, init), e)) };
+  let id = 1;
+  globalThis.fetch = async (url) => (new URL(url).pathname.startsWith('/3/discover/')
+    ? Response.json({ results: Array.from({ length: 20 }, () => listedFilm(id++, 'Film')) }) : new Response('{}', { status: 404 }));
+  await worker.scheduled({ cron: '23 * * * *', scheduledTime: Date.UTC(2026, 9, 31, 5, 23) }, e);
+  assert.equal(own.filter((p) => p.startsWith('/kids/refresh/')).length, 24, 'the fullest run: the table filling');
+  assert.ok(1 + own.length <= 30, `${1 + own.length} invocations: the cron, ${own.join(', ')}`);
 });

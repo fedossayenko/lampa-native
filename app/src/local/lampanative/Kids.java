@@ -330,48 +330,74 @@ final class Kids {
         return "Can't check this one now. Press Back and try again.";
     }
 
-    /** One page of a title's sources in a language (SourcesScreen.page). */
+    /** A title's page of sources in a language from row from, asked with query(lang, prefer, refused) (SourcesScreen.page). */
     interface Pages {
         Sources.Page page(String lang, int from) throws IOException, JSONException;
     }
 
+    // What Kids' Play adds to its ask of a language's sources: the worker's best of the rows past the first page is the
+    // one last played (prefer, null none), else the biggest heard in lang, else as pick() (the worker's sources(): so one
+    // page is read, not up to 94 more rows), never one /play refused this run (refused: Sources.refusal keys, &not). The
+    // film page's preload asks the same, so Play reads it from the disk.
+    static String query(String lang, String prefer, Set<String> refused) {
+        return "&heard=" + lang + (prefer == null ? "" : "&prefer=" + prefer)
+            + (refused.isEmpty() ? "" : "&not=" + String.join(",", new java.util.TreeSet<>(refused)));
+    }
+
     record Found(Sources.Source source, String lang) {}
 
-    // Kids' Play: in the first language that has a cached release, the one last played (prefer) or the biggest; each
-    // language's first page (the biggest), then the rest. None cached in any: the smallest seeded one of the first language
-    // that has one (TorBox starts getting it); null: nothing. TorBox not answering (every row's cached unknown) and
-    // nothing found: an IOException (try again), not "nothing". refused: what /play refused this run as a disc's stream
-    // (Sources.refusal keys): passed over, else every press would pick it again.
+    // Kids' Play: in the first language that has a cached release, the one last played (prefer), else pick()'s, from
+    // each language's first page (the biggest) and the worker's best of the rest (query). None cached in any: the
+    // smallest seeded one on the first page of the first language that has one (TorBox starts getting it); null:
+    // nothing. TorBox not answering (every row's cached unknown) and nothing found: an IOException (try again), not
+    // "nothing". refused: what /play refused this run as a disc's stream (Sources.refusal keys): passed over, else every
+    // press would pick it again; after one, none cached that plays on the first page or as best: the rest (from=6) read
+    // once. A bootleg never, cached or not (the worker's badge: Sources.picked).
     static Found find(String langs, String prefer, Set<String> refused, Pages pages) throws IOException, JSONException {
         Found later = null;
         boolean rows = false, checked = false;
         for (String lang : Sources.codes(langs)) {
+            Sources.Page p = pages.page(lang, 0);
+            List<Sources.Source> seen = new ArrayList<>(p.streams()); // biggest first
+            if (p.best() != null) seen.add(p.best());
+            Sources.Source s = pick(seen, prefer, refused, lang);
+            if (s == null && !refused.isEmpty() && p.next() > 0) s = pick(pages.page(lang, p.next()).streams(), prefer, refused, lang);
+            if (s != null) return new Found(s, lang);
             Sources.Source cold = null;
-            int from = 0;
-            do {
-                Sources.Page p = pages.page(lang, from);
-                Sources.Source s = pick(p.streams(), prefer, refused);
-                if (s != null) return new Found(s, lang);
-                Sources.Source b = p.best(); // the worker's pick past the first rows: no next page asked for it
-                if (b != null && !Sources.refused(b, refused) && (prefer == null || prefer.equals(b.hash()))) return new Found(b, lang);
-                for (Sources.Source x : p.streams()) { // biggest first
-                    if (x.cached() == 0 && x.seeders() > 0 && Sources.plays(x) && !Sources.refused(x, refused)) cold = x;
-                }
-                rows |= !p.streams().isEmpty();
-                checked |= !p.streams().isEmpty() && !Sources.unchecked(p.streams());
-                from = p.next();
-            } while (from > 0);
+            for (Sources.Source x : p.streams()) { // biggest first
+                if (x.cached() == 0 && x.seeders() > 0 && Sources.picked(x) && !Sources.refused(x, refused)) cold = x;
+            }
+            rows |= !p.streams().isEmpty();
+            checked |= !p.streams().isEmpty() && !Sources.unchecked(p.streams());
             if (later == null && cold != null) later = new Found(cold, lang);
         }
         if (later == null && rows && !checked) throw new IOException("TorBox didn't answer the cache check");
         return later;
     }
 
-    static Sources.Source pick(List<Sources.Source> found, String prefer, Set<String> refused) {
+    // Among the cached ones that play (found: biggest first): the one last played (prefer); else the biggest heard in
+    // lang (its tracks known: read from its file or MaxVol's); else the biggest whose tracks aren't known (it may have
+    // lang: the addon listed it under it); else the biggest known to have none in lang. A bootleg never (Sources.picked).
+    static Sources.Source pick(List<Sources.Source> found, String prefer, Set<String> refused, String lang) {
+        Sources.Source inLang = null, unknown = null, other = null;
         for (Sources.Source s : found) {
-            if (s.cached() == 1 && Sources.plays(s) && s.hash().equals(prefer) && !Sources.refused(s, refused)) return s;
+            if (s.cached() != 1 || !Sources.picked(s) || Sources.refused(s, refused)) continue;
+            if (s.hash().equals(prefer)) return s;
+            List<String> heard = heard(s);
+            if (heard.contains(lang)) inLang = inLang == null ? s : inLang;
+            else if (heard.isEmpty()) unknown = unknown == null ? s : unknown;
+            else other = other == null ? s : other;
         }
-        return Sources.best(found, refused);
+        return inLang != null ? inLang : unknown != null ? unknown : other;
+    }
+
+    // The languages of a release's audio tracks as known: read from its file, else MaxVol's (its ffprobe); none: not
+    // read, or nothing readable (an .avi, tracks with no language said).
+    static List<String> heard(Sources.Source s) {
+        List<Sources.Track> tracks = Sources.fileRead(s) ? s.audio() : s.maxvol();
+        List<String> out = new ArrayList<>();
+        if (tracks != null) for (Sources.Track t : tracks) if (!t.lang().isEmpty() && !out.contains(t.lang())) out.add(t.lang());
+        return out;
     }
 
     // A name being typed: its first letter a capital, 12 at most.

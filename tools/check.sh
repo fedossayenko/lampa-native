@@ -21,6 +21,7 @@ python3 -B -c 'import ast, sys; [ast.parse(open(f, encoding="utf-8").read(), f) 
 out=build/check
 rm -rf "$out"
 javac --release 21 -Xlint:all -Werror -encoding UTF-8 -cp "$JAR" -d "$out/app" app/src/local/lampanative/*.java
+javac --release 21 -Xlint:all -Werror -encoding UTF-8 -cp "$JAR" -d "$out/mic" app/mic/src/local/lampanative/mic/*.java
 
 # One file that every screen has to be read through is how Main grew to 3,700 lines: past 2000 a screen gets its own part
 for f in app/src/local/lampanative/*.java app/test/local/lampanative/*.java; do

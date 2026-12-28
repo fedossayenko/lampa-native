@@ -177,18 +177,20 @@ class KidsTest {
 
     void testFind() throws Exception {
         List<Sources.Source> all = List.of(source("disc", 1, 9, "Disc"), source("big", 1, 9), source("same", 1, 9), source("cold", 0, 9));
-        assert Kids.pick(all, "same", java.util.Set.of()).hash().equals("same") && Kids.pick(all, null, java.util.Set.of()).hash().equals("big");
-        assert Kids.pick(all, "cold", java.util.Set.of()).hash().equals("big") : "last played, no longer cached";
+        assert Kids.pick(all, "same", java.util.Set.of(), "BG").hash().equals("same") && Kids.pick(all, null, java.util.Set.of(), "BG").hash().equals("big");
+        assert Kids.pick(all, "cold", java.util.Set.of(), "BG").hash().equals("big") : "last played, no longer cached";
         java.util.Map<String, Sources.Page> pages = new java.util.HashMap<>();
-        pages.put("BG0", page(6, source("a", 0, 3)));
-        pages.put("BG6", page(0, source("b", 0, 2), source("dead", 0, 0), source("disc", 0, 5, "Disc"), source("master", 0, 4, "Cinema"), source("?", -1, 5)));
-        pages.put("RU0", page(6, source("c", 0, 9)));
-        pages.put("RU6", page(0, source("d", 1, 9)));
-        Kids.Pages from = (lang, at) -> pages.get(lang + at);
-        assert Kids.find("BG,RU", null, java.util.Set.of(), from).equals(new Kids.Found(source("d", 1, 9), "RU")) : "cached in the next language, on its second page";
-        pages.put("RU6", page(0));
-        assert Kids.find("BG,RU", null, java.util.Set.of(), from).equals(new Kids.Found(source("b", 0, 2), "BG")) : "none cached: the first language's smallest";
-        pages.put("BG6", page(0, source("e", 1, 1)));
+        Sources.Source[] bg = {source("a", 0, 3), source("b", 0, 2), source("dead", 0, 0), source("disc", 0, 5, "Disc"),
+            source("master", 0, 4, "Cinema"), source("?", -1, 5)};
+        pages.put("BG", page(6, bg));
+        pages.put("RU", new Sources.Page(List.of(source("c", 0, 9)), 6, 20, List.of(), source("d", 1, 9)));
+        Kids.Pages from = (lang, at) -> pages.get(lang);
+        assert Kids.find("BG,RU", null, java.util.Set.of(), from).equals(new Kids.Found(source("d", 1, 9), "RU"))
+            : "cached in the next language: the worker's best past its first page";
+        pages.put("RU", page(6, source("c", 0, 9)));
+        assert Kids.find("BG,RU", null, java.util.Set.of(), from).equals(new Kids.Found(source("b", 0, 2), "BG"))
+            : "none cached: the first language's smallest seeded on its first page";
+        pages.put("BG", new Sources.Page(List.of(bg), 6, 20, List.of(), source("e", 1, 1)));
         assert Kids.find("BG,RU", null, java.util.Set.of(), from).equals(new Kids.Found(source("e", 1, 1), "BG"));
         assert Kids.find("BG", null, java.util.Set.of(), (lang, at) -> page(0, source("dead", 0, 0))) == null;
         assert Kids.find("BG", null, java.util.Set.of(), (lang, at) -> page(0)) == null : "no releases: nothing, not an error";
@@ -198,12 +200,12 @@ class KidsTest {
         } catch (java.io.IOException e) {
             // KidsScreen: "Can't find it now. Try again."
         }
-        // the first page's best (the worker's pick past its rows): taken without asking for the next page
+        // the worker's best past the first rows (Kids.query: the one last played, else heard in the language): one page read
+        assert Kids.query("RU", "h", java.util.Set.of()).equals("&heard=RU&prefer=h") && Kids.query("BG", null, java.util.Set.of()).equals("&heard=BG");
+        assert Kids.query("RU", null, java.util.Set.of("b/2", "a/1")).equals("&heard=RU&not=a/1,b/2");
+        assert Sources.path("tt1", 0, 0, "BG", 0, Kids.query("BG", null, java.util.Set.of())).equals("/streams/movie/tt1?lang=BG&heard=BG");
         Sources.Page withBest = new Sources.Page(List.of(source("x", 0, 9)), 6, 20, List.of(), source("far", 1, 9));
-        Kids.Pages once = (lang, at) -> {
-            assert at == 0 : "no from=6";
-            return withBest;
-        };
+        Kids.Pages once = (lang, at) -> withBest;
         assert Kids.find("RU", null, java.util.Set.of(), once).equals(new Kids.Found(source("far", 1, 9), "RU"));
         assert Kids.find("RU", "far", java.util.Set.of(), once).source().hash().equals("far");
         // /play refused a release as a disc's stream (an .m2ts title in a pack the worker keeps): the next one, not the
@@ -216,9 +218,48 @@ class KidsTest {
         Sources.Page alone = new Sources.Page(List.of(source("x", 0, 9)), 0, 1, List.of(), source("far", 1, 9));
         assert Kids.find("RU", null, java.util.Set.of(Sources.refusal("far", source("far", 1, 9).fileIdx())), (lang, at) -> alone)
             .source().hash().equals("x") : "the worker's pick refused: the seeded one, not it";
-        java.util.Map<String, Sources.Page> other = java.util.Map.of("RU0", withBest, "RU6", page(0, source("last", 1, 9)));
-        assert Kids.find("RU", "last", java.util.Set.of(), (lang, at) -> other.get(lang + at)).source().hash().equals("last")
-            : "another one played last: looked for on the next page";
+        // the worker's best refused (an .m2ts episode in the pack last played) and more rows: the rest read once
+        Sources.Page rest = page(0, source("far", 1, 9), source("row8", 1, 5));
+        assert Kids.find("RU", "far", java.util.Set.of(Sources.refusal("far", 0)), (lang, at) -> at == 0 ? withBest : rest)
+            .equals(new Kids.Found(source("row8", 1, 5), "RU")) : "a cached row on page 2";
+        try {
+            Kids.find("RU", null, java.util.Set.of(), (lang, at) -> {
+                throw new java.io.IOException("the addon's 429");
+            });
+            assert false : "the page failed: the failure, not \"nothing\"";
+        } catch (java.io.IOException e) {
+            // KidsScreen: "Can't find it now. Try again."
+        }
+    }
+
+    private static Sources.Source named(String title, int cached, String... langs) {
+        return named(title, cached, List.of(), langs);
+    }
+
+    private static Sources.Source named(String title, int cached, List<String> badges, String... langs) {
+        List<Sources.Track> tracks = new java.util.ArrayList<>();
+        for (String l : langs) tracks.add(new Sources.Track(l, "DD", 6, false, ""));
+        return new Sources.Source(title, 0, title, badges, "1 GB", 9, "x", List.of("RU"), cached, langs.length == 0 ? null : tracks,
+            null);
+    }
+
+    // 12-12: Hexed's only Russian release was a TELECINE .avi (no tracks readable, played "und"); Moana's Russian track
+    // was its file's 10th. Which is a bootleg: the worker's badge (native.test.js).
+    void testFindSkipsBootlegsAndUnknownTracks() throws Exception {
+        Sources.Source hexed = named("Hexed.2026.Pa.TELECINE.avi", 1, List.of("Bootleg"));
+        assert Kids.find("RU,BG", hexed.hash(), java.util.Set.of(), (lang, at) -> lang.equals("RU") ? page(0, hexed) : page(0)) == null
+            : "a bootleg, even last played: nothing";
+        assert Kids.find("RU", null, java.util.Set.of(), (lang, at) -> page(0, named("Film.2026.TELESYNC.mkv", 0, List.of("Bootleg")))) == null
+            : "nor one TorBox would start getting";
+        Sources.Source unknown = named("Film.2026.2160p.REMUX.mkv", 1), english = named("Film.2026.2160p.WEB-DL.mkv", 1, "EN"),
+            russian = named("Film.2026.1080p.WEB-DL.mkv", 1, "EN", "ES", "RU");
+        assert Kids.pick(List.of(unknown, english, russian), null, java.util.Set.of(), "RU") == russian : "heard in RU first";
+        assert Kids.pick(List.of(english, unknown), null, java.util.Set.of(), "RU") == unknown : "may have RU before known not to";
+        assert Kids.pick(List.of(english), null, java.util.Set.of(), "RU") == english : "only known-other ones: the biggest";
+        assert Kids.pick(List.of(unknown), null, java.util.Set.of(), "RU") == unknown : "only unknown ones: the biggest";
+        Sources.Page withRussian = new Sources.Page(List.of(unknown), 6, 2, List.of(), russian);
+        assert Kids.find("RU", null, java.util.Set.of(), (lang, at) -> withRussian).source() == russian
+            : "the worker's best, heard in RU, before a bigger one whose tracks aren't known";
     }
 
     private static Sources.Page page(int next, Sources.Source... s) {

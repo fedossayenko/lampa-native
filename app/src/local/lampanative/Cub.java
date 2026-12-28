@@ -183,13 +183,13 @@ final class Cub {
      * film page asks it, and the Learn button's band comes from its own estimate), a series' episode to go on with ("tv_1399" → "S3 E5
      * · up next"), Coming up by date, what My list holds (Lampa's Bookmarks and Later), the films in the history
      * played to 90 %, the people you follow (TMDB's person ids), What's new, newest first, and why For you shows a
-     * card ("movie_10" → "loved Up"). A part that is missing or
-     * damaged is empty; the app changes a grade, a mark, My list or a follow itself once CUB took it (with...()).
+     * card ("movie_10" → "loved Up"), and the days left on TorBox's plan when a week or fewer (0: ended; -1: none
+     * sent, Home says nothing). A part that is missing or damaged is empty; the app changes a grade, a mark, My list or a follow itself once CUB took it (with...()).
      */
     record Mine(Map<String, String> marks, Map<String, String> grades, Map<String, String> fresh,
                 Map<String, String> next, Map<String, String> left, Map<String, String> percent,
                 boolean learnBound, List<Coming> coming, Set<String> list,
-                Set<String> seen, Set<Integer> follows, List<News> news, Map<String, String> because) {
+                Set<String> seen, Set<Integer> follows, List<News> news, Map<String, String> because, int torboxDays) {
         static final Mine NONE = parse("");
 
         static Mine parse(String json) {
@@ -201,23 +201,24 @@ final class Cub {
             }
             return new Mine(strings(o, "marks"), strings(o, "grades"), strings(o, "new"), strings(o, "next"),
                 strings(o, "left"), strings(o, "percent"), o.optJSONObject("learned") != null,
-                coming(o), keys(o, "mylist"), keys(o, "seen"), follows(o), news(o), strings(o, "because"));
+                coming(o), keys(o, "mylist"), keys(o, "seen"), follows(o), news(o), strings(o, "because"),
+                o.optInt("torbox_days", -1));
         }
 
         Mine withMarks(Map<String, String> to) {
-            return new Mine(to, grades, fresh, next, left, percent, learnBound, coming, list, seen, follows, news, because);
+            return new Mine(to, grades, fresh, next, left, percent, learnBound, coming, list, seen, follows, news, because, torboxDays);
         }
 
         Mine withGrades(Map<String, String> to) {
-            return new Mine(marks, to, fresh, next, left, percent, learnBound, coming, list, seen, follows, news, because);
+            return new Mine(marks, to, fresh, next, left, percent, learnBound, coming, list, seen, follows, news, because, torboxDays);
         }
 
         Mine withList(Set<String> to) {
-            return new Mine(marks, grades, fresh, next, left, percent, learnBound, coming, to, seen, follows, news, because);
+            return new Mine(marks, grades, fresh, next, left, percent, learnBound, coming, to, seen, follows, news, because, torboxDays);
         }
 
         Mine withFollows(Set<Integer> to) {
-            return new Mine(marks, grades, fresh, next, left, percent, learnBound, coming, list, seen, to, news, because);
+            return new Mine(marks, grades, fresh, next, left, percent, learnBound, coming, list, seen, to, news, because, torboxDays);
         }
 
         // Coming up's "Out" count: episodes out with your audio.

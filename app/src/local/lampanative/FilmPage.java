@@ -52,17 +52,20 @@ final class FilmPage extends Main.Part {
     void openFilm(Home.Card c, View card, int[] sources) {
         m.openPage(card);
         m.prefetched = Film.url(c); // in the disk cache now: resting on this card again after Back reads nothing
-        showFilm(c, sources);
+        showFilm(c, sources, m.via.get(card)); // a Home card's row (a restore: none)
     }
 
     // A film over its backdrop (no poster, the backdrop shows through on the right), the
     // info, and under it (the page scrolls) the cast and the film's collection. Drawn at once from the card, again
     // from the worker's /card. A film of the collection goes on top as one more level; Back comes back here.
-    void showFilm(Home.Card c, int[] sources) {
+    // from: where it was opened, for the play log (Main.via; null: not known).
+    void showFilm(Home.Card c, int[] sources, String from) {
         long t = System.currentTimeMillis();
         ScrollView sv = new ScrollView(m);
         sv.setSmoothScrollingEnabled(false);
         sv.setTag(c); // the film level of this film (backTo, where())
+        if (from != null) m.via.put(sv, from);
+        if (!m.kids) m.homeLooksUp(); // Play (Ask) and the notes read it: asked again if old, in before Play usually
         LinearLayout column = new LinearLayout(m);
         column.setOrientation(LinearLayout.VERTICAL);
         int pad = m.dp(60);
@@ -105,7 +108,8 @@ final class FilmPage extends Main.Part {
             if (c.type().equals("movie") && !f.imdb().isEmpty() && m.pageTop == sv
                 && !Sources.refusedLately(m.refusedAt, System.currentTimeMillis()) // else a 502 for nothing
                 && !m.sourcesScreen.fresh(f.imdb())) { // downloading: Watch reads it past the cache anyway
-                String url = Sources.url(f.imdb(), 0, 0, m.langs(), 0);
+                Timeline.Last last = m.kids ? last(c) : null; // Kids' Play asks for its best too (Kids.query)
+                String url = Sources.url(f.imdb(), 0, 0, m.langs(), 0, m.kids ? Kids.query(m.langs(), last == null ? null : last.hash(), m.playback.discs) : "");
                 m.preload = m.pool.submit(() -> {
                     cache(url);
                     Log.i(Main.TAG, "sources preloaded " + (System.currentTimeMillis() - t) + " ms after OK");
@@ -309,23 +313,23 @@ final class FilmPage extends Main.Part {
         Iterator<Home.Card> parts = f.parts().iterator(); // the others: the worker leaves this one out
         if (parts.hasNext()) {
             m.ux.addRows(m.ux.strip(column, m.ux.text(f.collection(), 22, Color.WHITE), m.cardW + m.gap),
-                () -> parts.hasNext() ? filmCard(parts.next(), pics) : null, 7); // 5.5 fit; Bond has 27
+                () -> parts.hasNext() ? filmCard(parts.next(), pics, "film:collection") : null, 7); // 5.5 fit; Bond has 27
         }
         // More like this: TMDB's recommendations of it, without what was graded or watched already
         Iterator<Home.Card> similar = f.similar().stream().filter(x -> !m.cub.grades().containsKey(Timeline.card(x))
             && !m.cub.seen().contains(Timeline.card(x))).iterator();
         if (similar.hasNext()) {
             m.ux.addRows(m.ux.strip(column, m.ux.text("More like this", 22, Color.WHITE), m.cardW + m.gap),
-                () -> similar.hasNext() ? filmCard(similar.next(), pics) : null, 7);
+                () -> similar.hasNext() ? filmCard(similar.next(), pics, "film:more") : null, 7);
         }
     }
 
     // A film's card on a page's row (a collection, an actor's): OK opens it on top, or goes back to it when it is
-    // open below.
-    View filmCard(Home.Card c, List<ImageView> pics) {
+    // open below. from: the play log's (Main.via).
+    View filmCard(Home.Card c, List<ImageView> pics, String from) {
         View card = m.cardView(c, m.pix.picture(Main.POSTER + c.poster(), pics, 10 * m.dp));
         card.setOnClickListener(v -> {
-            if (!backTo(l -> isFilm(l, c))) showFilm(c, null);
+            if (!backTo(l -> isFilm(l, c))) showFilm(c, null, from);
         });
         return card;
     }
@@ -479,7 +483,7 @@ final class FilmPage extends Main.Part {
         LinearLayout line = m.ux.strip(column, title, m.cardW + m.gap);
         m.ux.addRows(line, () -> {
             if (!cards.hasNext()) return null;
-            View card = filmCard(cards.next(), pics);
+            View card = filmCard(cards.next(), pics, "page:" + row.title());
             card.setOnFocusChangeListener((v, on) -> {
                 if (on) ((ScrollView) column.getParent()).scrollTo(0, first ? 0 : title.getTop());
             });
