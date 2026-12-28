@@ -2660,8 +2660,9 @@ async function timeline(request, env) {
     season: int(t.season), episode: int(t.episode),
   });
   const rows = list.filter((t) => !logOnly(t)).map(point);
-  // One query for any number of points (D1's free plan allows 50 queries per request): the rows as one JSON.
-  await env.DB.prepare(`INSERT INTO timeline (hash, time, duration, percent, updated, card, season, episode)
+  // One query for any number of points (D1's free plan allows 50 queries per request): the rows as one JSON; none (only
+  // log-only answers): no query
+  if (rows.length) await env.DB.prepare(`INSERT INTO timeline (hash, time, duration, percent, updated, card, season, episode)
     SELECT value->>'hash', value->>'time', value->>'duration', value->>'percent', value->>'updated', value->>'card',
       value->>'season', value->>'episode' FROM json_each(?) WHERE true
     ON CONFLICT (hash) DO UPDATE SET time = excluded.time, duration = excluded.duration, percent = excluded.percent,
@@ -2704,17 +2705,19 @@ async function logReport(env, r, end, now) {
   const update = () => env.DB.prepare(`UPDATE play_log SET time = COALESCE(?, time), duration = COALESCE(?, duration),
       percent = COALESCE(?, percent), updated = COALESCE(?, updated),
       card = COALESCE(card, ?), season = COALESCE(season, ?), episode = COALESCE(episode, ?), ${PLAY_END}
-    WHERE id = (SELECT id FROM play_log WHERE tl = ? AND t > ? ORDER BY t DESC LIMIT 1)
-      AND (card IS NULL OR id = (SELECT p.id FROM play_log p WHERE p.card = play_log.card AND p.t > ? ORDER BY p.t DESC LIMIT 1))`)
+    WHERE id = (SELECT id FROM play_log WHERE tl = ? AND t > ? ORDER BY t DESC, id DESC LIMIT 1)
+      AND (card IS NULL OR id = (SELECT p.id FROM play_log p WHERE p.card = play_log.card AND p.t > ?
+        ORDER BY p.t DESC, p.id DESC LIMIT 1))`)
     .bind(r.time, r.duration, r.percent, r.updated, r.card, r.season, r.episode, ...end, r.hash, since, since).run();
   if ((await update()).meta?.changes !== 0 || !r.card) return; // a report a play: one statement
   if (r.season) {
     await env.DB.prepare(`UPDATE play_log SET end_by = 'next'
-      WHERE id = (SELECT id FROM play_log WHERE card = ? AND t > ? ORDER BY t DESC LIMIT 1) AND end_by IS NULL`)
-      .bind(r.card, since).run();
+      WHERE id = (SELECT id FROM play_log WHERE card = ? AND t > ? AND tl <> ? ORDER BY t DESC, id DESC LIMIT 1)
+        AND end_by IS NULL`)
+      .bind(r.card, since, r.hash).run();
   }
   await env.DB.prepare(`INSERT INTO play_log (t, tl, card, title, season, episode, hash, release, start)
-    SELECT ?, ?, card, title, ?, ?, hash, release, 0 FROM play_log WHERE card = ? AND t > ? ORDER BY t DESC LIMIT 1`)
+    SELECT ?, ?, card, title, ?, ?, hash, release, 0 FROM play_log WHERE card = ? AND t > ? ORDER BY t DESC, id DESC LIMIT 1`)
     .bind(now, r.hash, r.season, r.episode, r.card, since).run();
   await update();
 }
