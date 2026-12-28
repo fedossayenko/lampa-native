@@ -205,7 +205,7 @@ final class FilmPage extends Main.Part {
             Sources.Source[] best = new Sources.Source[1]; // ▶ Play's release, once the first sources are read
             TextView watch = m.ux.button(picks || m.kids && !series ? "▶  Play" : "▶  Watch", v -> {
                 if (series) new Episodes(m, f, c, Timeline.resume(f.episodes(), (s, e) -> m.marks.get(Timeline.key(f, s, e)))).show();
-                else if (Sources.unlessRefused(best[0], m.playback.discs) != null) {
+                else if (best[0] != null && !Sources.refused(best[0], m.playback.discs)) { // not refused since it was picked
                     m.playback.play(f, c, 0, 0, best[0].hash(), best[0].fileIdx(), best[0].title(), Ui.levelOf(column));
                 } else {
                     if (best[0] != null) plays.setText(""); // refused as a disc's stream: no "Plays …" line for it

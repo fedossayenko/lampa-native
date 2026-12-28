@@ -133,9 +133,8 @@ class SourcesTest {
         // torrent and file: the pack's other files aren't refused
         java.util.Set<String> refused = java.util.Set.of(Sources.refusal("c", 0));
         assert Sources.refusal("c", 0).equals("c/0");
-        assert Sources.unlessRefused(cached, refused) == null && Sources.unlessRefused(cached, java.util.Set.of()) == cached;
-        assert Sources.unlessRefused(cached, java.util.Set.of(Sources.refusal("c", 3))) == cached : "another file of it";
-        assert Sources.unlessRefused(null, refused) == null;
+        assert Sources.refused(cached, refused) && !Sources.refused(cached, java.util.Set.of());
+        assert !Sources.refused(cached, java.util.Set.of(Sources.refusal("c", 3))) : "another file of it";
         Sources.Source next = new Sources.Source("n", 0, "Next", List.of("1080p"), "9 GB", 9, "x", List.of("RU"), 1, null, null);
         assert Sources.best(List.of(cached, next), refused) == next : "the next cached release, not the refused one again";
         assert Sources.best(new Sources.Page(List.of(), 0, 0, List.of(), cached), refused) == null : "nor the worker's pick";

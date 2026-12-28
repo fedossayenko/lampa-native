@@ -189,7 +189,7 @@ final class Playback extends Main.Part {
     private long startedAt;
 
     // Releases /play refused this run as a disc's stream (422), Sources.refusal keys: the automatic picks pass them over
-    // (Sources.best, Kids.find), a page's ▶ Play read before drops its pick (Sources.unlessRefused)
+    // (Sources.best, Kids.find), a page's ▶ Play read before drops its pick (Sources.refused)
     final Set<String> discs = java.util.concurrent.ConcurrentHashMap.newKeySet(); // read off the UI thread too
 
     // A second OK right after DDD was started (Timeline.secondPress): dropped, here and in Kids' Play before its search

@@ -267,12 +267,6 @@ final class Sources {
         return total + " found · " + (total > LISTED ? "the biggest " + LISTED : "biggest first") + ", Disc, Cinema, 3D last";
     }
 
-    // A page's ▶ Play pick, unless /play has refused it since as a disc's stream (refused: Playback.discs): then none,
-    // and ▶ Play lists the sources (read past the cache: it is a Disc there).
-    static Source unlessRefused(Source best, Set<String> refused) {
-        return best != null && refused(best, refused) ? null : best;
-    }
-
     // Continue's autoplay: the release remembered, unless it can't play (a master tried once isn't tried again), nor
     // the file /play refused (a season pack's .m2ts episode beside .mkv ones: the list stays to pick another)
     static boolean autoplays(Source s, boolean autoplay, String prefer, Set<String> refused) {

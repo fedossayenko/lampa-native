@@ -154,7 +154,6 @@ final class KidsScreen extends Main.Part {
         String langs = langs();
         Timeline.Last last = m.filmPage.last(c); // the same release (its dub) for the next episode
         String prefer = last == null ? null : last.hash();
-        java.util.Set<String> refused = m.playback.discs;
         m.asking = true; // a second OK asks nothing
         m.playback.waiting("Finding it…");
         Future<?> before = m.preload; // the film page's: its answer is this one's first
@@ -165,7 +164,7 @@ final class KidsScreen extends Main.Part {
             } catch (Exception e) {
                 // asked again below
             }
-            return Kids.find(langs, prefer, refused, (lang, from) -> m.sourcesScreen.page(f.imdb(), season, episode, lang, from));
+            return Kids.find(langs, prefer, m.playback.discs, (lang, from) -> m.sourcesScreen.page(f.imdb(), season, episode, lang, from));
         }, got -> {
             m.playback.answered();
             if (level != m.pageTop) return; // left meanwhile

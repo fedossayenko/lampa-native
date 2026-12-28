@@ -633,7 +633,7 @@ shaping; custom-drawn rows would only save Java heap, which is 3–6 MB (log row
       Torrentio's answer (checked 12-28), so the name can't tell: `/play` sees TorBox's `00001.m2ts`, answers 422 "a disc's
       stream: pick another" at once (four tries before) and keeps the hash (`discs`, audio.sql): its rows are a Disc from
       then on (only when nothing else in the torrent plays: a pack's .mkv titles keep their rows, Review 2), and the page's ▶ Play
-      drops that pick (`Playback.discs`, `Sources.unlessRefused`). Review 3: refusals are kept by torrent and file
+      drops that pick (`Playback.discs`, `Sources.refused`). Review 3: refusals are kept by torrent and file
       (`Sources.refusal`), and the automatic picks pass them over (`Sources.best`, `Kids.find`, the ≡ sheet), so a refused
       .m2ts title in a pack the worker keeps isn't picked on every press; a sample.mkv beside a disc's .m2ts doesn't
       count as something that plays. A log-only answer doesn't read /mine again (no point changed). Review 4: a sample is

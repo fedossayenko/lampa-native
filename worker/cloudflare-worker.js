@@ -2672,8 +2672,7 @@ async function timeline(request, env) {
   // The stick's reports move its plays on (the play log): Lampa's points are only resume points
   if (stick) {
     for (const t of list.slice(0, PLAY_LOG_POINTS)) {
-      const r = point(t);
-      if (logOnly(t)) Object.assign(r, { time: null, duration: null, percent: null, updated: null });
+      const r = logOnly(t) ? { ...point(t), time: null, duration: null, percent: null, updated: null } : point(t);
       await logReport(env, r, playEnd(t), now).catch(() => {});
     }
   }
