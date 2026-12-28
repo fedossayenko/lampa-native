@@ -881,7 +881,20 @@ function d1() {
     first: async () => db.prepare(sql).get(...args) ?? null,
     run: async () => ({ success: true, meta: { changes: Number(db.prepare(sql).run(...args).changes) } }),
   });
-  return { prepare: (sql) => stmt(sql), raw: db };
+  // D1's batch: the statements in one transaction
+  const batch = async (list) => {
+    db.exec('BEGIN');
+    try {
+      const out = [];
+      for (const s of list) out.push(await s.run());
+      db.exec('COMMIT');
+      return out;
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  };
+  return { prepare: (sql) => stmt(sql), batch, raw: db };
 }
 const ready = {
   createtorrent: { success: true, data: { torrent_id: 11 } },
@@ -5048,7 +5061,8 @@ ${Object.entries(params).map(([k, v]) => ` |${k} = ${v}`).join('\n')}
   const get = (ep) => worker.fetch(new Request(`https://w/recap/7/2/${ep}`, { headers: tv }), e);
   assert.equal((await get(1)).status, 502, 'TMDB\'s season 2 failed and Wikipedia has no E1: no season 1 recap for it');
   assert.equal(e.AI.calls.length, 0);
-  assert.equal((await get(2)).status, 200, 'its E2 from Wikipedia: sent');
+  assert.equal((await get(2)).status, 502, 'its E2 from Wikipedia, numbers unchecked without TMDB\'s: none');
+  assert.equal(e.AI.calls.length, 0);
   assert.equal(e.DB.raw.prepare('SELECT COUNT(*) AS n FROM recaps').get().n, 0, 'TMDB failed: not kept');
   tmdbDown = false;
   e.AI.calls = [];
@@ -5145,4 +5159,11 @@ test('recap: refusals, cut-off answers, API errors, missing summaries, shifted n
   await get(2);
   assert.equal(e.AI.calls.length, 1, 'expired: written again');
   assert.deepEqual(e.DB.raw.prepare('SELECT season, episode FROM recaps').all().map((r) => ({ ...r })), [{ season: 2, episode: 2 }]);
+  // D1 refusing the write (an error, its daily limit): the recap still sent, nothing half-written
+  e.DB.raw.prepare('DELETE FROM recaps').run();
+  e.DB.batch = async () => { throw new Error('D1_ERROR: too many writes'); };
+  const res = await get(2);
+  assert.equal(res.status, 200);
+  assert.ok((await res.json()).text.length >= 300);
+  assert.equal(kept(), 0);
 });

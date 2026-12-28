@@ -1098,7 +1098,8 @@ async function notes(request, env, type, id, kind) {
 // an episode it has none of; only episodes up to that one, so it can't tell what comes after. An answer with a word
 // written in capitals that the summaries don't have (a made-up name, or one from what the model knows of later seasons)
 // is refused: 502, nothing kept, asked again next time; one written while a Wikipedia or TMDB read failed is sent, not
-// kept, and none is written (502) when that leaves nothing of the season being watched. None either (404) when the
+// kept (Wikipedia's lines of the season watched dropped when TMDB's read of it failed: their numbers can't be checked),
+// and none is written (502) when that leaves nothing of the season being watched. None either (404) when the
 // summaries have nothing of that season yet (its E1 on the night it airs); one written while the last episode watched
 // has no summary is sent, not kept. An answer cut off (finish_reason length) or shorter than RECAP_MIN (a refusal:
 // "I'm sorry, but I can't help with that.") is none. A kept one expires after RECAP_KEEP_MS, so a wrong one is written
@@ -1132,10 +1133,15 @@ async function recap(request, env, id, season, episode) {
   const keptIn = async (l) => (await env.DB.prepare('SELECT text FROM recaps WHERE id = ? AND season = ? AND episode = ? AND lang = ?'
     + ' AND t > ?').bind(id, season, episode, l, Date.now() - RECAP_KEEP_MS).first())?.text;
   // the expired ones go when a new one is kept
+  // (one D1 call); a failed write (a D1 error, its daily limit) is logged and the text still sent
   const keep = async (l, text) => {
-    await env.DB.prepare('DELETE FROM recaps WHERE t <= ?').bind(Date.now() - RECAP_KEEP_MS).run();
-    await env.DB.prepare('INSERT OR REPLACE INTO recaps (id, season, episode, lang, text, t) VALUES (?, ?, ?, ?, ?, ?)')
-      .bind(id, season, episode, l, text, Date.now()).run();
+    try {
+      await env.DB.batch([env.DB.prepare('DELETE FROM recaps WHERE t <= ?').bind(Date.now() - RECAP_KEEP_MS),
+        env.DB.prepare('INSERT OR REPLACE INTO recaps (id, season, episode, lang, text, t) VALUES (?, ?, ?, ?, ?, ?)')
+          .bind(id, season, episode, l, text, Date.now())]);
+    } catch (err) {
+      console.log('recap not kept', id, season, episode, l, String(err));
+    }
   };
   const kept = await keptIn(lang);
   if (kept) return answer(kept);
@@ -1182,6 +1188,9 @@ async function recapEnglish(env, id, season, episode, until) {
       console.log('recap numbering', id, k, Math.max(...told.keys()), Math.max(...own.keys()));
       own = new Map();
     }
+    // the season watched without TMDB's (a failed read): Wikipedia's numbers can't be checked, so none of it (its E2
+    // may be TMDB's E3); nothing left of that season → 502
+    if (k === season && !tmdbSeasons[i]) own = new Map();
     const last = k === season ? episode : Math.max(0, ...told.keys(), ...own.keys());
     for (let e = 1; e <= last; e++) {
       const wiki = own.get(e), tm = told.get(e);
@@ -1198,7 +1207,6 @@ async function recapEnglish(env, id, season, episode, until) {
     return failed ? { status: 502, error: 'Sources unavailable.' } : { status: 404, error: 'Nothing to tell it from.' };
   }
   while (lines.length > 1 && lines.join('\n').length > RECAP_SOURCE_MAX) lines.shift();
-  if (!lines.length) return { status: 404, error: 'Nothing to tell it from.' };
   const source = `${show.name} (${(show.first_air_date || '').slice(0, 4)}), up to season ${season}, episode ${episode}.\n\n`
     + lines.join('\n');
   // one more go when it used words the summaries don't have (seen: "Miss Huang" for their "Ms. Huang"), told which

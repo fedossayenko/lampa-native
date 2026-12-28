@@ -1421,8 +1421,7 @@ public class Main extends Activity {
         list.addView(recap);
         list.addView(ux.section("Last time"));
         String lang = Sources.storyLang(langs());
-        String language = Settings.language(lang);
-        String key = c.id() + "/" + upto[0] + "/" + upto[1] + " " + language;
+        String key = c.id() + "/" + upto[0] + "/" + upto[1] + " " + lang;
         boolean asking = recapping.put(key, summary) == null; // else the one being written comes here
         // the seasons of the last three on the pool; the recap on its own thread at once (a kept one doesn't wait for
         // them), as play()'s: it may take a minute the first time, and one of the pool's three would sit there while
@@ -1455,6 +1454,7 @@ public class Main extends Activity {
         });
         if (asking) thread("story", () -> {
             String text = null;
+            String language = Settings.language(lang); // ICU's data loads here, not on the UI thread
             try { // ~5-60 s the first time (a reasoning model, and the translation); 140 s at most on the worker
                 text = new JSONObject(new String(read(Film.recapUrl(c, upto[0], upto[1], language), null,
                     150000), StandardCharsets.UTF_8)).getString("text");
