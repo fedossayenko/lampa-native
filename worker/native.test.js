@@ -1358,7 +1358,7 @@ test('cron other hours: For you from TMDB recommendations of graded films, ranke
     movie_3: { g: -1, t: 3 }, movie_4: { g: 0, t: 4 }, movie_12: { g: 1, t: 5, card: { title: 'Heat' } }, movie_20: { g: 'skip', t: 6 } } };
   const e = { ...mineEnv(), GRADES: { list: async () => ({ keys: [{ name: '42:7' }] }), get: async (k) => grades[k] ?? null } };
   const rec = (id, votes = 500, rating = 7, genres = []) => ({ id, title: `R${id}`, poster_path: '/p.jpg', vote_count: votes,
-    vote_average: rating, genre_ids: genres });
+    vote_average: rating, genre_ids: genres, release_date: '2020-01-01' });
   const recs = {
     1: [rec(10), rec(11), rec(12), rec(13, 100), rec(14, 500, 5), rec(15, 500, 7, [16])],
     2: [rec(11), rec(16)],
@@ -1369,7 +1369,7 @@ test('cron other hours: For you from TMDB recommendations of graded films, ranke
   globalThis.fetch = async (url) => {
     const u = new URL(url);
     const r = u.pathname.match(/\/3\/movie\/(\d+)$/);
-    if (r && u.searchParams.get('append_to_response') === 'recommendations') { // a seed: its details, its recommendations
+    if (r && u.searchParams.get('append_to_response')?.startsWith('recommendations')) { // a seed: its details, its recommendations
       asks++;
       return new Response(JSON.stringify({ id: Number(r[1]), title: { 1: 'Up', 12: 'Heat' }[r[1]] || `S${r[1]}`,
         recommendations: { results: recs[r[1]] || [] } }));
@@ -2821,7 +2821,7 @@ test('cron For you: the recommendations and the cards missing from the index tog
   globalThis.fetch = async (url) => {
     const u = new URL(url);
     calls++;
-    if (u.searchParams.get('append_to_response') === 'recommendations') { // 30 each, none in the title index
+    if (u.searchParams.get('append_to_response')?.startsWith('recommendations')) { // 30 each, none in the title index
       const n = Number(u.pathname.split('/')[3]);
       return new Response(JSON.stringify({ title: 'S', recommendations: { results: Array.from({ length: 30 }, (_, i) => ({
         id: 1000 + n * 30 + i, title: 'R', poster_path: '/p.jpg', vote_count: 500, vote_average: 7, genre_ids: [] })) } }));
@@ -2842,7 +2842,7 @@ test('cron For you: rows from before names are asked again after new seeds, NAME
   const asked = [];
   globalThis.fetch = async (url) => {
     const u = new URL(url);
-    if (u.searchParams.get('append_to_response') === 'recommendations') asked.push(u.pathname.split('/')[3]);
+    if (u.searchParams.get('append_to_response')?.startsWith('recommendations')) asked.push(u.pathname.split('/')[3]);
     else if (u.pathname.startsWith('/3/movie/')) return new Response('{}', { status: 404 }); // cards: none needed here
     return new Response(JSON.stringify({ title: 'S', recommendations: { results: [] } }));
   };
@@ -4092,4 +4092,199 @@ test('film page: a family title and its rating, the US one first, a film\'s cine
     content_ratings: { results: [{ iso_3166_1: 'US', rating: 'TV-Y' }] } }),
   [true, 'TV-Y', 'credits,external_ids,videos,recommendations,content_ratings']);
 
+});
+
+// Suggestions (research-2026-12-28): the kids' taste apart, the play log's lessons, out on digital, one genre a third,
+// the curator's rows, Tonight's themes from the candidates.
+const DAY = 86400e3;
+const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
+// TMDB for the hourly For you: a seed's details (genres, US rating) with its recommendations, a film's release dates, cards
+function suggestTmdb(seeds, digital = {}) {
+  asked = [];
+  globalThis.fetch = async (url) => {
+    const u = new URL(url);
+    asked.push(u.pathname);
+    const rd = u.pathname.match(/\/3\/movie\/(\d+)\/release_dates$/);
+    if (rd) {
+      return Response.json({ results: [{ iso_3166_1: 'US', release_dates: (digital[rd[1]] || [])
+        .map((type) => ({ type, release_date: `${isoDay(Date.now() - 10 * DAY)}T00:00:00.000Z` })) }] });
+    }
+    const m = u.pathname.match(/\/3\/(movie|tv)\/(\d+)$/);
+    if (m && u.searchParams.get('append_to_response')?.startsWith('recommendations')) {
+      const s = seeds[m[2]] || {};
+      return Response.json({ id: Number(m[2]), title: s.title || `S${m[2]}`, genres: (s.genres || []).map((id) => ({ id })),
+        release_dates: { results: s.cert ? [{ iso_3166_1: 'US', release_dates: [{ certification: s.cert, type: 3 }] }] : [] },
+        recommendations: { results: (s.recs || []).map(([id, more = {}]) => ({ id, title: `R${id}`, poster_path: '/p.jpg', vote_count: 500,
+          vote_average: 7, genre_ids: [18], release_date: '2020-01-01', ...more })) } });
+    }
+    if (m) return Response.json({ id: Number(m[2]), title: `R${m[2]}`, poster_path: '/p.jpg', vote_count: 900, vote_average: 7 });
+    return new Response('{}', { status: 404 });
+  };
+}
+const gradedEnv = (grades) => {
+  const e = mineEnv();
+  e.DB.raw.prepare("INSERT INTO uhd (type, id, t, pos, card) VALUES ('movie', 99, 1, 0, null)").run(); // not New in 4K's run
+  return { ...e, GRADES: { list: async () => ({ keys: Object.keys(grades).map((name) => ({ name })) }), get: async (k) => grades[k] ?? null } };
+};
+const played = (e, card, t, percent) => e.DB.raw.prepare('INSERT INTO play_log (t, tl, card, hash, percent) VALUES (?, ?, ?, ?, ?)')
+  .run(t, 'tl', card, 'h', percent);
+const hourly = (e) => worker.scheduled({ cron: '23 * * * *', scheduledTime: Date.UTC(2026, 9, 31, 5, 23) }, e);
+
+test('For you: kids\' titles (graded or played through) seed the kids\' For you, not the grown-ups\'; given up on = Bad; out on digital only', async () => {
+  const now = Date.now();
+  const e = gradedEnv({ '42:7': { movie_1: { g: 2, t: 1 }, movie_2: { g: 2, t: 2 }, movie_5: { g: 1, t: 3 } } });
+  suggestTmdb({
+    1: { title: 'Knives Out', genres: [80, 35], cert: 'PG-13', recs: [[10], [11], [13, { release_date: isoDay(now - 30 * DAY) }],
+      [14, { release_date: '2999-01-01' }], [15, { release_date: isoDay(now - 30 * DAY) }], [16, { release_date: '' }], [4], [6]] },
+    2: { title: 'Zathura', genres: [10751, 878], cert: 'PG', recs: [[20], [21], [22], [23]] },
+    3: { title: 'Alvin', genres: [16], cert: 'G', recs: [[30]] }, // played through, not graded
+    4: { title: 'Given up', genres: [27], cert: 'R', recs: [[12]] }, // stopped early on two evenings
+    5: { title: 'Good one', genres: [18], cert: 'PG-13', recs: [[12]] },
+  }, { 13: [3], 15: [4] });
+  played(e, 'movie_3', now - 3 * DAY, 95);
+  played(e, 'movie_4', now - 3 * DAY, 5);
+  played(e, 'movie_4', now - 3 * DAY + 7 * 3600e3, 10);
+  for (const h of [0, 1, 2]) played(e, 'movie_6', now - DAY + h * 600e3, 3); // three releases tried one evening: one sitting
+  await hourly(e);
+  const row = (who) => JSON.parse(e.DB.raw.prepare('SELECT cards FROM foryou WHERE who = ?').get(who).cards);
+  assert.deepEqual(row('42:7').map((c) => c[0]), [10, 11, 15, 6],
+    'no kids\' picks; 13 only in cinemas, 14 not out, 16 no date, 4 given up on, 12 cancelled by it');
+  assert.deepEqual(row('kids'), [[20, 'movie'], [21, 'movie'], [22, 'movie'], [23, 'movie'], [30, 'movie']]);
+  assert.deepEqual(e.DB.raw.prepare('SELECT key, kids FROM recs ORDER BY key').all().map((r) => [r.key, r.kids]),
+    [['movie_1', 0], ['movie_2', 1], ['movie_3', 1], ['movie_4', 0], ['movie_5', 0]]);
+  assert.deepEqual(e.DB.raw.prepare('SELECT id, out FROM digital ORDER BY id').all().map((r) => [r.id, r.out]), [[13, 0], [15, 1]]);
+  assert.equal(asked.filter((p) => p.endsWith('/release_dates')).length, 2, 'only the films out in cinemas lately are asked');
+  asked.length = 0;
+  await hourly(e);
+  assert.equal(asked.filter((p) => p.endsWith('/release_dates')).length, 0, 'not again within 3 days');
+  // Kids mode's Home: their For you first, held to its rules (21 isn't rated for kids), not repeated below
+  const put = e.DB.raw.prepare("INSERT INTO kids_titles (type, id, card, words, pop, ok, bg, ru, t) VALUES ('movie', ?, ?, ' ', ?, ?, 1, 0, 1)");
+  for (const [id, ok] of [[20, 1], [21, 0], [22, 1], [23, 1], [30, 1], [40, 1]]) put.run(id, JSON.stringify([id, 'movie', `K${id}`, '', '', 0, '']), 100 - id, ok);
+  const home = await (await worker.fetch(new Request('https://w/kids/home?langs=BG', { headers: tv }), e)).json();
+  assert.deepEqual(home.rows.map(([t, l]) => [t, l.map((c) => c[0])]), [['For you', [20, 22, 23, 30]], ['In Bulgarian', [40]]]);
+});
+
+test('For you: one genre at most a third of the row as it fills (two while short); the rest wait at the end', async () => {
+  const e = gradedEnv({ '42:7': { movie_1: { g: 2, t: 1 } } });
+  const thriller = (id) => [id, { genre_ids: [53] }], comedy = (id) => [id, { genre_ids: [35] }];
+  suggestTmdb({ 1: { genres: [53], cert: 'R', recs: [101, 102, 103, 104, 105, 106].map(thriller).concat([107, 108, 109].map(comedy)) } });
+  await hourly(e);
+  assert.deepEqual(JSON.parse(e.DB.raw.prepare('SELECT cards FROM foryou WHERE who = ?').get('42:7').cards).map((c) => c[0]),
+    [101, 102, 107, 108, 103, 104, 105, 106, 109]);
+});
+
+// The curator: candidates from the worker's own data, the model's rows checked, Because you loved X and Watch again.
+function curatorEnv(extra = {}) {
+  const grades = { '42:7': {} };
+  const film = (id, name) => ({ title: name, original_title: name });
+  [[1, 'Knives Out'], [2, 'Heat'], [3, 'Up There'], [4, 'Four'], [5, 'Five'], [6, 'Six'], [8, 'Seen Lately'], [9, 'Kids Film']]
+    .forEach(([id, name], i) => { grades['42:7'][`movie_${id}`] = { g: 2, t: 10 - i, card: film(id, name) }; });
+  const e = { ...gradedEnv(grades), ...extra };
+  const names = { 200: 'Saga', 201: 'Saga 2', 202: 'Saga 3', 203: 'Saga: Rise' };
+  const title = e.DB.raw.prepare("INSERT INTO titles (type, id, card, votes, seen, en) VALUES ('movie', ?, ?, 1, 1, ' ')");
+  for (let id = 1; id <= 260; id++) title.run(id, JSON.stringify([id, 'movie', names[id] || `T${id}`, '2020', '/p.jpg', 70, '']));
+  const list = (ids, votes) => JSON.stringify(ids.map((id) => ['movie', id, votes, 75, 0, 18, '2020-01-01']));
+  const recs = e.DB.raw.prepare('INSERT INTO recs (key, list, t, name, kids) VALUES (?, ?, ?, ?, 0)');
+  recs.run('movie_1', list([100, 101, 102, 103, 104, 105, 106, 107], 3000), Date.now(), 'Knives Out');
+  recs.run('movie_2', list([110, 111, 112, 113, 114, 115], 90000), Date.now(), 'Heat');
+  e.DB.raw.prepare("INSERT INTO kids_titles (type, id, card, words, pop, ok, t) VALUES ('movie', 9, '[]', ' ', 1, 1, 1)").run();
+  e.DB.raw.prepare('INSERT INTO foryou (who, cards, t, why) VALUES (?, ?, 1, ?)').run('42:7',
+    JSON.stringify(Array.from({ length: 16 }, (_, i) => [200 + i, 'movie', names[200 + i] || `T${200 + i}`, '2020', '/p.jpg', 70, ''])), '{}');
+  e.DB.raw.prepare('INSERT INTO timeline (hash, time, duration, percent, updated) VALUES (?, 10, 100, 10, ?)').run(lampaHashOf('Seen Lately'), Date.now());
+  return e;
+}
+const curate = (e, t = Date.UTC(2026, 11, 28, 2, 23)) => worker.fetch(new Request(`https://w/curate/refresh?t=${t}`, { headers: tv }), e);
+const MODEL_ROWS = { rows: [
+  { title: 'Clever crime', ids: ['m100', 'm101', 'm999', 'm100', 'm210', 'm211', 'm1'] }, // m999, m1 (graded): not candidates
+  { title: 'Saga night', ids: ['m200', 'm201', 'm202', 'm203', 'm212', 'm213'] }, // two of a franchise
+  { title: 'Too short', ids: ['m214', 'm999'] },
+] };
+
+test('curator: the model chooses from the candidates only; each once, 2 a franchise, 30 % less known; Home shows its rows, Because you loved, Watch again', async () => {
+  const e = curatorEnv({ AI: { calls: [], async run(model, input) { this.calls.push([model, input]); return { response: JSON.stringify(MODEL_ROWS) }; } } });
+  globalThis.fetch = async () => new Response('down', { status: 500 });
+  assert.equal((await worker.fetch(new Request('https://w/curate/refresh', { headers: {} }), e)).status, 403);
+  assert.equal((await curate(e)).status, 204);
+  const row = e.DB.raw.prepare('SELECT * FROM curated WHERE who = ?').get('42:7');
+  assert.deepEqual(JSON.parse(row.rows).map(([t, l]) => [t, l.map((c) => c[0])]), [
+    ['Clever crime', [100, 101, 210, 211]],
+    ['Saga night', [200, 201, 212, 102]], // Saga 3 and Saga: Rise left out; 213 gave way to a gem (8 picks, 2 gems: 3 wanted)
+  ], 'Too short: dropped');
+  assert.equal(row.by, 'workers-ai');
+  const [model, input] = e.AI.calls[0];
+  assert.equal(model, '@cf/meta/llama-3.3-70b-instruct-fp8-fast');
+  const told = input.messages[1].content;
+  assert.match(told, /^Loved: Knives Out; Heat; Up There/);
+  assert.ok(told.includes('m100 | T100 (2020) | 3000 votes (gem)') && told.includes('m200 | Saga (2020) | votes unknown'));
+  assert.ok(!/\bm1 \||\bm9 \|/.test(told), 'graded and kids\' titles are no candidates');
+  // not again the same night; the rows kept
+  await curate(e, Date.UTC(2026, 11, 28, 5, 23));
+  assert.equal(e.AI.calls.length, 1);
+  cub({ 'users/get': { user: { id: 42 } }, 'bookmarks/dump': cubDump([bm(1, 'history', 'movie', 1, { id: 215, title: 'Seen' }),
+    bm(2, 'history', 'movie', Date.now(), { id: 5, title: 'Five' })]) });
+  const { rows } = await (await getMine(e)).json();
+  const shown = Object.fromEntries(rows.map(([t, l]) => [t, l.map((c) => c[0])]));
+  assert.deepEqual(rows.map(([t]) => t), ['Clever crime', 'Saga night', 'For you', 'Because you loved Knives Out',
+    'Because you loved Heat', 'Watch again']);
+  assert.deepEqual(shown['For you'], [202, 203, 204, 205, 206, 207, 208, 209, 213, 214], 'without the curator\'s and what was played');
+  assert.deepEqual(shown['Because you loved Knives Out'], [103, 104, 105, 106, 107], 'each card once on Home');
+  assert.deepEqual(shown['Because you loved Heat'], [110, 111, 112, 113, 114, 115]);
+  assert.deepEqual(shown['Watch again'].sort((a, b) => a - b), [1, 2, 3, 4, 6],
+    'Loved, not the kids\' 9, not 8 (a timeline point this year), not 5 (played in Lampa this year)');
+});
+
+test('curator: Anthropic\'s Messages API when the worker has ANTHROPIC_API_KEY (Haiku), else or on its failure Workers AI', async () => {
+  const sent = [];
+  let status = 200;
+  globalThis.fetch = async (url, init) => {
+    if (String(url) !== 'https://api.anthropic.com/v1/messages') return new Response('down', { status: 500 });
+    sent.push([new Headers(init.headers), JSON.parse(init.body)]);
+    return status === 200 ? Response.json({ stop_reason: 'end_turn', content: [{ type: 'thinking', thinking: '' },
+      { type: 'text', text: JSON.stringify(MODEL_ROWS) }] }) : new Response('{}', { status });
+  };
+  const ai = { calls: [], async run(model, input) { this.calls.push([model, input]); return { response: MODEL_ROWS }; } };
+  const e = curatorEnv({ ANTHROPIC_API_KEY: 'sk-test', AI: ai });
+  await curate(e);
+  const [h, body] = sent[0];
+  assert.deepEqual([h.get('x-api-key'), h.get('anthropic-version'), body.model], ['sk-test', '2023-06-01', 'claude-haiku-5-5']);
+  assert.ok(body.system.includes('ONLY from the candidates'));
+  assert.equal(e.DB.raw.prepare('SELECT by FROM curated').get().by, 'claude');
+  assert.equal(ai.calls.length, 0);
+  status = 529;
+  const f = curatorEnv({ ANTHROPIC_API_KEY: 'sk-test', AI: ai });
+  await curate(f);
+  assert.equal(f.DB.raw.prepare('SELECT by FROM curated').get().by, 'workers-ai', 'Anthropic down: the free model (its answer parsed)');
+});
+
+test('Tonight: a theme without the home server is chosen from the account\'s candidates (never a graded one); With the kids from theirs; On my services as before', async () => {
+  const e = curatorEnv();
+  const pool = [1, 2, 3, 4, 5, 6].map((id) => [`m${id}`, [id, 'movie', `P${id}`, '2020', '/p.jpg', 70, ''], id * 1000]);
+  e.DB.raw.prepare('INSERT INTO curated (who, pool, t) VALUES (?, ?, 1)').run('42:7', JSON.stringify(pool));
+  e.DB.raw.prepare('INSERT INTO grades (who, card, t, v) VALUES (?, ?, 1, ?)').run('42:7', 'movie_2', JSON.stringify({ g: 1, t: 1 }));
+  const answers = [];
+  e.AI = { calls: [], async run(model, input) { this.calls.push(input); return { response: answers.shift() }; } };
+  const find = (body, h = { ...tv, ...lampa }) => worker.fetch(new Request('https://w/voice/find', { method: 'POST',
+    headers: { ...h, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }), e).then((r) => r.json());
+  cub({ 'users/get': { user: { id: 42 } } });
+  answers.push(JSON.stringify({ ids: ['m2', 'm9', 'm3', 'm1', 'm3'] }));
+  const light = await find({ text: 'Something light. Not: P5', theme: 'Something light', taste: 'Loved: Up' });
+  assert.deepEqual([light.intent, light.open, light.results.map((c) => [c[0], c[7]])], ['recommend', false, [[3, -1], [1, -1]]]);
+  const lines = e.AI.calls[0].messages[1].content;
+  assert.ok(lines.startsWith('Something light. Not: P5\n\nAbout the viewer:\nLoved: Up'));
+  assert.ok(lines.includes('m1 | P1 (2020) | 1000 votes (gem)') && !lines.includes('m2 |') && !lines.includes('m5 |'), 'graded and shown: out');
+  // the kids': their For you first, then Kids mode's popular titles with a dub
+  e.DB.raw.prepare("INSERT INTO foryou (who, cards, t) VALUES ('kids', ?, 1)").run(JSON.stringify([[31, 'movie']]));
+  const put = e.DB.raw.prepare("INSERT INTO kids_titles (type, id, card, words, pop, ok, bg, ru, t) VALUES ('movie', ?, ?, ' ', ?, 1, 1, 0, 1)");
+  for (const id of [30, 31, 32, 33]) put.run(id, JSON.stringify([id, 'movie', `K${id}`, '2019', '/k.jpg', 80, '']), 100 - id);
+  answers.push(JSON.stringify({ ids: ['m31', 'm1', 'm33'] }));
+  const kids = await find({ text: 'A film the whole family will enjoy', theme: 'With the kids' });
+  assert.deepEqual(kids.results.map((c) => c[0]), [31, 33], 'only the kids\' candidates');
+  assert.ok(e.AI.calls[1].messages[1].content.includes('Candidates:\nm31 | K31 (2019)'));
+  // On my services, no theme, or no CUB sign-in: the model reads the request as before (voice-prompt.json)
+  for (const [body, h] of [[{ text: 'Popular on my services', theme: 'On my services' }], [{ text: 'Something light' }],
+    [{ text: 'Something light', theme: 'Something light' }, tv]]) {
+    answers.push('{"intent": "recommend", "candidates": []}');
+    await find(body, h);
+    assert.ok(!e.AI.calls.at(-1).messages[1].content.includes('Candidates:'), JSON.stringify(body));
+  }
 });
