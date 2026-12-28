@@ -119,7 +119,7 @@ async function mdblist(request, env, type, id, ctx) {
   }
   const ask = async () => {
     const { res, body } = await mdbBatch(env, type, ids);
-    return body ? scores(res, body) : corsError(request, `MDBList ${res.status}`, res.status);
+    return body ? scores(res, body) : corsError(request, `MDBList ${res.status}`, res.ok ? 502 : res.status);
   };
   if (typeof caches === 'undefined') return ask();
   const key = new Request(`https://cap.invalid/mdblist/${type}/${[...new Set(ids.map(Number))].sort((a, b) => a - b).join(',')}`);
@@ -140,9 +140,10 @@ async function mdbBatch(env, type, ids) {
     ...within(),
   });
   if (!res.ok) return { res };
-  const json = await res.json();
+  const json = await res.json().catch(() => null);
+  if (!Array.isArray(json)) return { res }; // an error as a 200 ({"error": ...}) is a failure, not "no scores"
   const body = {};
-  for (const m of Array.isArray(json) ? json : []) if (m.ids && m.ids.tmdb) body[m.ids.tmdb] = ratingsOf(m);
+  for (const m of json) if (m.ids && m.ids.tmdb) body[m.ids.tmdb] = ratingsOf(m);
   return { res, body };
 }
 
@@ -614,7 +615,7 @@ async function serviceRows(env, ctx, iso) {
     const budget = { left: 20, cut: 0, failed: 0 };
     const cards = await englishCards(env, lists.flat(), [], budget);
     // missing: cards still to come (cut by the budget or failed). tries: builds in a row that left no fewer missing
-    // (TMDB refusing 30+ each time, or D1 not keeping what was found, must not keep Home uncached). done: none
+    // (TMDB refusing 20+ each time, or D1 not keeping what was found, must not keep Home uncached). done: none
     // missing, or SERVICES_TRIES such builds; a title TMDB lacks (404, no poster) just stays out
     const missing = budget.cut + budget.failed;
     const tries = missing < (hit?.missing ?? Infinity) ? 0 : (hit?.tries || 0) + 1;
@@ -667,8 +668,8 @@ function bestQueries(now) {
   return [
     [`Best of ${year}`, 'movie', `${home}&primary_release_date.gte=${year}-01-01&primary_release_date.lte=${year}-12-31`
       + '&vote_count.gte=100&sort_by=vote_count.desc'],
-    // out at home in the last 60 days, and new (a classic's new digital release isn't)
-    ['Best new at home', 'movie', `${home}&release_date.gte=${day(now - 60 * 864e5)}`
+    // out to stream or rent (type 4 alone: a later disc isn't new) in the last 60 days, and new (a classic's isn't)
+    ['Best new at home', 'movie', `&with_release_type=4&release_date.lte=${today}&release_date.gte=${day(now - 60 * 864e5)}`
       + `&primary_release_date.gte=${day(now - 365 * 864e5)}&vote_count.gte=20&sort_by=popularity.desc`],
     ['Best new series', 'tv', `&first_air_date.gte=${day(now - 365 * 864e5)}&first_air_date.lte=${today}`
       + '&vote_count.gte=30&sort_by=popularity.desc'],
@@ -681,7 +682,7 @@ async function bestRows(env) {
   if (!env.MDBLIST_API_KEY) return [];
   const now = Date.now();
   const cache = typeof caches === 'undefined' ? null : caches.default;
-  const key = new Request(`https://best.cache/v4/${new Date(now).toISOString().slice(0, 10)}`);
+  const key = new Request(`https://best.cache/v5/${new Date(now).toISOString().slice(0, 10)}`);
   const hit = await cache?.match(key);
   if (hit) return hit.json();
   let rows;
@@ -730,7 +731,7 @@ async function buildBest(env, now) {
       .slice(0, BEST_MAX);
     if (cards.length < BEST_FEWEST) return;
     for (const [m] of cards) shown.add(`${type}${m.id}`);
-    rows.push([title, cards.map(([m, v]) => { const c = cardOf(m, type); c[5] = v; return c; })]);
+    rows.push([title, cards.map(([m, v]) => cardOf(m, type).with(5, v))]);
   });
   return rows;
 }

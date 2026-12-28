@@ -5316,6 +5316,7 @@ test('best rows: last year in January and February; out at home; the new rows lo
   assert.equal(year.get('primary_release_date.gte'), '2026-01-01');
   assert.equal(year.get('with_release_type'), '4|5'); // digital or disc: something to play
   assert.equal(fresh.get('release_date.gte'), '2026-10-29');
+  assert.equal(fresh.get('with_release_type'), '4'); // digital: a disc months later isn't new
   assert.equal(fresh.get('primary_release_date.gte'), '2025-12-28');
   assert.equal(fresh.get('release_date.lte'), '2026-12-28');
   assert.equal(series.get('first_air_date.gte'), '2025-12-28');
@@ -5345,7 +5346,7 @@ test('best rows: built once a day, a failure kept as none for an hour, the build
     const failed = await bestHome('2026-12-29T10:00:00Z', { home, mdbFails: true });
     await Promise.all(pending);
     assert.equal(failed.asked.length, 6);
-    assert.equal(kept.get('https://best.cache/v4/2026-12-29').headers.get('Cache-Control'), 'max-age=3600');
+    assert.equal(kept.get('https://best.cache/v5/2026-12-29').headers.get('Cache-Control'), 'max-age=3600');
     assert.equal((await bestHome('2026-12-29T10:05:00Z', { home, mdbFails: true })).asked.length, 0); // not again
   } finally {
     delete globalThis.caches;
