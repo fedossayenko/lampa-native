@@ -5137,6 +5137,44 @@ ${Object.entries(params).map(([k, v]) => ` |${k} = ${v}`).join('\n')}
 // {"error"} at HTTP 200 is a failed read (sent, not kept); no recap when the season watched has no summary yet, and one
 // written without the last episode's summary not kept; Wikipedia's summary only where its title and numbering agree
 // with TMDB's; a kept recap expires after 30 days.
+// Workers AI's daily free allowance used up (seen live 2026-12-28 on Loki S2 E3, tv 84958: a day of tests spent the 10,000
+// neurons, and every recap not kept answered "No recap." 502 in a second): 503 with Retry-After until 00:00 UTC, one call
+// only (not asked again for names), nothing kept; a kept English one still costs nothing, its translation 503 too.
+test('recap: the model\'s daily allowance used up: 503 until midnight UTC, no second call, nothing kept', async () => {
+  globalThis.fetch = async (url) => {
+    const u = new URL(url);
+    if (u.pathname === '/3/tv/84958') return Response.json({ name: 'Loki', first_air_date: '2021-06-09', number_of_seasons: 2, external_ids: { wikidata_id: 'Q65080404' } });
+    if (u.pathname === '/3/tv/84958/season/1') return Response.json({ episodes: [1, 2, 3, 4, 5, 6].map((n) => ({ episode_number: n, name: `S1 ${n}`, overview: `Loki and the TVA, part ${n}.` })) });
+    if (u.pathname === '/3/tv/84958/season/2') return Response.json({ episodes: [1, 2, 3, 4, 5, 6].map((n) => ({ episode_number: n, name: `S2 ${n}`, overview: `Loki and Mobius, part ${n}.` })) });
+    if (u.hostname === 'www.wikidata.org') return Response.json({ entities: { Q65080404: { sitelinks: { enwiki: { title: 'Loki (TV series)' } } } } });
+    return Response.json({ query: { pages: [] } });
+  };
+  const spent = () => { throw new Error('AiError: 4006: you have used up your daily free allocation of 10,000 neurons, please upgrade to Cloudflare\'s Workers Paid plan if you would like to continue usage.'); };
+  let says = spent;
+  const e = { ...env, DB: d1(), AI: { calls: 0, async run() { this.calls++; return says(); } } };
+  const get = (q = '') => worker.fetch(new Request(`https://w/recap/84958/2/3${q}`, { headers: tv }), e);
+  const kept = () => e.DB.raw.prepare('SELECT COUNT(*) AS n FROM recaps').get().n;
+  const res = await get('?lang=English');
+  assert.equal(res.status, 503);
+  assert.equal(await res.text(), 'Recaps are used up for today.');
+  const wait = Number(res.headers.get('Retry-After'));
+  assert.equal(wait, Math.ceil((86400000 - (Date.now() % 86400000)) / 1000), 'until 00:00 UTC');
+  assert.equal(e.AI.calls, 1, 'not asked again');
+  assert.equal(kept(), 0);
+  // the English one written (allowance left), then spent: its translation says so too, the English one still served
+  says = () => ({ choices: [{ message: { content: tale('Loki and Mobius go on.') }, finish_reason: 'stop' }] });
+  assert.equal((await get()).status, 200);
+  says = spent;
+  e.AI.calls = 0;
+  assert.equal((await get('?lang=Russian')).status, 503);
+  assert.equal(e.AI.calls, 1);
+  assert.equal((await get()).status, 200);
+  assert.equal(kept(), 1);
+  // any other model error is still "No recap." (502)
+  says = () => { throw new Error('AiError: 3040: Capacity temporarily exceeded'); };
+  assert.equal((await get('?lang=German')).status, 502);
+});
+
 test('recap: refusals, cut-off answers, API errors, missing summaries, shifted numbers, expiry', async () => {
   let tmdbEps, page, wikiError, wikidataError;
   globalThis.fetch = async (url) => {

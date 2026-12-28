@@ -1100,7 +1100,8 @@ async function notes(request, env, type, id, kind) {
 // is refused: 502, nothing kept, asked again next time; one written while a Wikipedia or TMDB read failed is sent, not
 // kept (Wikipedia's lines of the season watched dropped when TMDB's read of it failed: their numbers can't be checked),
 // and none is written (502) when that leaves nothing of the season being watched. None either (404) when the
-// summaries have nothing of that season yet (its E1 on the night it airs); one written while the last episode watched
+// summaries have nothing of that season yet (its E1 on the night it airs), and 503 (Retry-After: 00:00 UTC) when Workers
+// AI's daily free allowance is used up (none of today's calls could answer); one written while the last episode watched
 // has no summary is sent, not kept. An answer cut off (finish_reason length) or shorter than RECAP_MIN (a refusal:
 // "I'm sorry, but I can't help with that.") is none. A kept one expires after RECAP_KEEP_MS, so a wrong one is written
 // again.
@@ -1111,6 +1112,7 @@ const RECAP_MS = 45000; // each model call (a reasoning model: 3-44 s seen)
 const RECAP_ALL = 140000; // the whole route (reads and three model calls at most): the stick waits 150 s
 const RECAP_SOURCE_MAX = 30000; // characters of summaries, the oldest dropped first
 const RECAP_KEEP_MS = 30 * 86400000; // a kept recap is written again after 30 days
+const RECAP_SPENT = new Error('Workers AI daily allowance used up');
 // ~150 words: 300+ characters; Chinese, Japanese, Korean ~200 (voice-claude.py's old floor). Shorter: a refusal, a stub
 const recapMin = (lang) => (/^(Chinese|Japanese|Korean|Cantonese)\b/.test(lang) ? 120 : 300);
 const WIKI = { headers: { 'User-Agent': 'lampa-native (https://github.com/fedossayenko/lampa-native)' } }; // Wikimedia refuses none
@@ -1145,23 +1147,33 @@ async function recap(request, env, id, season, episode) {
   };
   const kept = await keptIn(lang);
   if (kept) return answer(kept);
-  const until = Date.now() + RECAP_ALL;
-  // the English one, kept as soon as it passes: another language, or a translation that failed, costs a translation only
-  let en = lang === 'English' ? null : await keptIn('English');
-  let whole = true; // a recap written while a read failed is sent but not kept, nor its translation
-  if (!en) {
-    const made = await recapEnglish(env, id, season, episode, until);
-    if (made.error) return corsError(request, made.error, made.status);
-    ({ text: en, whole } = made);
-    if (whole) await keep('English', en);
+  try {
+    const until = Date.now() + RECAP_ALL;
+    // the English one, kept as soon as it passes: another language, or a translation that failed, costs a translation only
+    let en = lang === 'English' ? null : await keptIn('English');
+    let whole = true; // a recap written while a read failed is sent but not kept, nor its translation
+    if (!en) {
+      const made = await recapEnglish(env, id, season, episode, until);
+      if (made.error) return corsError(request, made.error, made.status);
+      ({ text: en, whole } = made);
+      if (whole) await keep('English', en);
+    }
+    const text = lang === 'English' ? en : await recapRun(env, recapTranslate(lang), en, until);
+    if (text.length < recapMin(lang)) {
+      console.log('recap translation refused', id, season, episode, lang, text.slice(0, 200) || 'no answer');
+      return corsError(request, 'No recap.', 502);
+    }
+    if (lang !== 'English' && whole) await keep(lang, text);
+    return answer(text);
+  } catch (err) {
+    if (err !== RECAP_SPENT) throw err;
+    // the model's daily allowance used up (seen 2026-12-28: a day of tests spent it, every recap not kept failed as "No
+    // recap."): said so, and when it comes back (00:00 UTC)
+    console.log('recap: Workers AI allowance used up today', id, season, episode, lang);
+    const res = corsError(request, 'Recaps are used up for today.', 503);
+    res.headers.set('Retry-After', String(Math.ceil((86400000 - (Date.now() % 86400000)) / 1000)));
+    return res;
   }
-  const text = lang === 'English' ? en : await recapRun(env, recapTranslate(lang), en, until);
-  if (text.length < recapMin(lang)) {
-    console.log('recap translation refused', id, season, episode, lang, text.slice(0, 200) || 'no answer');
-    return corsError(request, 'No recap.', 502);
-  }
-  if (lang !== 'English' && whole) await keep(lang, text);
-  return answer(text);
 }
 
 // The English recap (recap's), checked against its source: {text, whole}, whole when every read it needed came (so it
@@ -1226,13 +1238,15 @@ async function recapEnglish(env, id, season, episode, until) {
   return { text: en, whole: !failed && lastTold };
 }
 
-// RECAPS' answer as text, '' on a failure or past RECAP_MS. Low reasoning (reasoning_effort: Workers AI's chat format
+// RECAPS' answer as text, '' on a failure or past RECAP_MS; throws RECAP_SPENT when Workers AI's daily allowance is used
+// up (none of the calls after it could answer). Low reasoning (reasoning_effort: Workers AI's chat format
 // takes that one; {reasoning: {effort}} was ignored): measured 2026-12-28, a translation 9 s → 5 s, as good.
 async function recapRun(env, system, user, until) {
   const ms = Math.min(RECAP_MS, until - Date.now());
   if (ms <= 0) return '';
-  const { o, said } = await readsRun(env, [{ role: 'system', content: system }, { role: 'user', content: user }], 4000,
+  const { o, said, spent } = await readsRun(env, [{ role: 'system', content: system }, { role: 'user', content: user }], 4000,
     ms, { model: RECAPS, reasoning_effort: 'low' });
+  if (spent) throw RECAP_SPENT;
   if (o?.choices?.[0]?.finish_reason === 'length') return ''; // cut off: half a recap
   return typeof said === 'string' ? said.trim() : '';
 }
@@ -3782,10 +3796,13 @@ const THEME_PROMPT = [
 // Workers AI's READS (voice search's model and askModel's fallback), or another model with its options (recaps'): {o, said} with said its
 // answer as text or parsed ({response}, or, seen 2026-11-28 from the same model, OpenAI's {choices: [{message: {content}}]});
 // said '' on a failure or past ms.
+// spent: Workers AI refused for the account's daily free allowance (AiError 4006, "used up your daily free allocation of
+// 10,000 neurons"): every call fails until 00:00 UTC, so asking again is no use.
 async function readsRun(env, messages, maxTokens, ms, { model = READS, ...more } = {}) {
+  let error = '';
   const o = await upTo(env.AI.run(model, { messages, max_tokens: maxTokens, ...more }), ms, null)
-    .catch((e) => (console.log('model', String(e)), null));
-  return { o, said: o?.response ?? o?.choices?.[0]?.message?.content ?? '' };
+    .catch((e) => ((error = String(e)), console.log('model', error), null));
+  return { o, said: o?.response ?? o?.choices?.[0]?.message?.content ?? '', spent: /\b4006\b/.test(error) };
 }
 
 // The time each model may take: the night's curator has minutes; a Tonight theme has the stick's 30 s for the CUB check,
