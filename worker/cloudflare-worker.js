@@ -2898,7 +2898,7 @@ function kidsTitle(d, type) {
 // last played, and the titles given up on: stopped under DROP_UNDER % in DROP_TRIES sittings, never further.
 async function playLessons(env) {
   const rows = (await env.DB.prepare('SELECT card, t, percent FROM play_log WHERE card IS NOT NULL ORDER BY t').all()).results;
-  const furthest = new Map(), sittings = new Map(), last = new Map(), reported = new Map();
+  const furthest = new Map(), sittings = new Map(), last = new Map(), reported = new Map(); // sittings: each one's furthest %
   for (const r of rows) {
     last.set(r.card, r.t); // any play, for Watch again
     // a play with no report yet (percent null: /play makes the row before DDD starts; a failed start, a lost report)
@@ -2906,10 +2906,16 @@ async function playLessons(env) {
     // failed start doesn't hide the stop minutes after it
     if (r.percent == null) continue;
     furthest.set(r.card, Math.max(furthest.get(r.card) ?? 0, Number(r.percent)));
-    if (!(r.t - reported.get(r.card) < DROP_APART)) sittings.set(r.card, (sittings.get(r.card) || 0) + 1);
+    const these = sittings.get(r.card) || [];
+    if (!(r.t - reported.get(r.card) < DROP_APART)) these.push(0);
+    these[these.length - 1] = Math.max(these.at(-1), Number(r.percent));
+    sittings.set(r.card, these);
     reported.set(r.card, r.t);
   }
-  const dropped = new Set([...sittings].filter(([k, n]) => n >= DROP_TRIES && furthest.get(k) < DROP_UNDER).map(([k]) => k));
+  // given up on: DROP_TRIES sittings under DROP_UNDER %, and the last got no further than the one before (15 % one
+  // evening and 35 % the next is a film watched in short sittings, not one dropped)
+  const dropped = new Set([...sittings].filter(([k, n]) => n.length >= DROP_TRIES && furthest.get(k) < DROP_UNDER
+    && n.at(-1) <= n.at(-2)).map(([k]) => k));
   return { furthest, dropped, last };
 }
 
@@ -3141,7 +3147,7 @@ function curatedRows(said, pool) {
   const byKey = new Map(pool.map((p) => [p[0], p]));
   const titles = new Set();
   const used = new Set(), franchises = new Map();
-  const fits = (p) => (franchises.get(franchise(p[1][2])) || 0) < FRANCHISE_MAX;
+  const fits = (p, more = new Map()) => (franchises.get(franchise(p[1][2])) || 0) + (more.get(franchise(p[1][2])) || 0) < FRANCHISE_MAX;
   const take = (p) => {
     used.add(p[0]);
     franchises.set(franchise(p[1][2]), (franchises.get(franchise(p[1][2])) || 0) + 1);
@@ -3153,16 +3159,17 @@ function curatedRows(said, pool) {
     // a refused title takes nothing: no franchise counted for it
     if (typeof r?.title !== 'string' || !r.title.trim() || ownTitle(r.title) || titles.has(titleKey(r.title))) continue;
     const title = r.title.trim().slice(0, 60);
-    const picks = [];
+    // the row's picks with its own franchise count, taken only once it reaches ROW_MIN: a short row takes nothing
+    const picks = [], own = new Map();
     for (const id of Array.isArray(r?.ids) ? r.ids : []) {
       const p = byKey.get(String(id));
-      if (p && !used.has(p[0]) && fits(p) && picks.length < CURATED_CARDS) picks.push(take(p));
+      if (!p || used.has(p[0]) || picks.includes(p) || !fits(p, own) || picks.length >= CURATED_CARDS) continue;
+      own.set(franchise(p[1][2]), (own.get(franchise(p[1][2])) || 0) + 1);
+      picks.push(p);
     }
-    if (picks.length >= ROW_MIN) {
-      out.push([title, picks]);
-      titles.add(titleKey(title));
-    }
-    else picks.forEach((p) => used.delete(p[0])); // a short row: free again for the gems (its franchises stay counted)
+    if (picks.length < ROW_MIN) continue;
+    out.push([title, picks.map(take)]);
+    titles.add(titleKey(title));
   }
   const gem = (p) => p[2] > 0 && p[2] < GEM_VOTES;
   const want = Math.ceil(GEM_SHARE * out.reduce((n, [, ps]) => n + ps.length, 0));
@@ -3233,15 +3240,17 @@ const THEME_LAST = 3000; // less than this left: "not understood" rather than a 
 
 // An LLM's answer as text: Anthropic's Messages API when the worker has ANTHROPIC_API_KEY (CLAUDE_MODEL; low effort:
 // choosing from a list), else (or when it fails or is past ms.claude) Workers AI's READS, at most ms.ai. -> {text, by} or null.
+// ms.until (optional): a time both must end by.
 async function askModel(env, system, user, maxTokens, ms) {
-  if (env.ANTHROPIC_API_KEY) {
+  const upto = (most) => (ms.until ? Math.min(most, ms.until - Date.now()) : most);
+  if (env.ANTHROPIC_API_KEY && upto(ms.claude) > 0) {
     try {
       const res = await fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST',
         headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
         body: JSON.stringify({ model: CLAUDE_MODEL, max_tokens: maxTokens, system, messages: [{ role: 'user', content: user }],
           output_config: { effort: 'low' } }),
-        ...within(ms.claude),
+        ...within(upto(ms.claude)),
       });
       const j = res.ok ? await res.json() : null;
       if (!j) console.log('claude', res.status);
@@ -3251,9 +3260,20 @@ async function askModel(env, system, user, maxTokens, ms) {
       console.log('claude', String(e));
     }
   }
-  if (!env.AI) return null;
-  const { said } = await readsRun(env, [{ role: 'system', content: system }, { role: 'user', content: user }], maxTokens, ms.ai);
+  if (!env.AI || upto(ms.ai) <= 0) return null;
+  const { said } = await readsRun(env, [{ role: 'system', content: system }, { role: 'user', content: user }], maxTokens, upto(ms.ai));
   return said === '' ? null : { text: typeof said === 'object' ? JSON.stringify(said) : String(said), by: 'workers-ai' };
+}
+
+// An account's grades with only what the curator reads (the grade, when, the card's names, dates and genres), picked
+// out by D1: the whole Lampa cards (465 with their overviews) aren't parsed every hour. {"movie_603": {g, t, card}}
+async function gradeFields(env, who) {
+  await moveKv(env, who);
+  const card = ['original_title', 'title', 'original_name', 'name', 'release_date', 'first_air_date'];
+  const rows = (await env.DB.prepare(`SELECT card AS k, v->>'$.g' AS g, v->>'$.t' AS t, ${card.map((f) => `v->>'$.card.${f}' AS ${f}`).join(', ')},
+    v->'$.card.genre_ids' AS genres FROM grades WHERE who = ?`).bind(who).all()).results;
+  return Object.fromEntries(rows.map((r) => [r.k, { g: r.g, t: r.t,
+    card: { ...Object.fromEntries(card.filter((f) => r[f] != null).map((f) => [f, r[f]])), genre_ids: JSON.parse(r.genres || '[]') } }]));
 }
 
 async function refreshCurated(env, now) {
@@ -3266,7 +3286,7 @@ async function refreshCurated(env, now) {
   const budget = { left: CURATE_FETCH };
   const night = new Date(now).getUTCHours() === CURATE_HOUR;
   for (const a of accounts) {
-    const g = await gradesOf(env, a.who);
+    const g = await gradeFields(env, a.who);
     const seeds = Object.keys(g).filter((k) => /^(movie|tv)_\d+$/.test(k) && WEIGHT[g[k]?.g] > 0);
     const have = new Map((await env.DB.prepare('SELECT key, list, name, kids FROM recs WHERE key IN (SELECT value FROM json_each(?))')
       .bind(JSON.stringify(seeds)).all()).results.map((r) => [r.key, r]));
@@ -3298,18 +3318,17 @@ async function refreshCurated(env, now) {
     }
     const gemKeys = [...gems].sort((x, y) => y[1] - x[1]).slice(0, GEMS_MAX).map(([k]) => k.split('_'));
     // Because you loved X and Watch again: their cards with the gems'.
-    // The newest Loved first; one with under ROW_MIN usable recommendations gives way to the next and takes nothing. A
-    // film shared by two Loved lists (a film and its sequel) goes to the first row kept, so each row keeps what it shows.
-    const inBecause = new Set(), because = [];
+    // The newest Loved first; one with under ROW_MIN usable recommendations gives way to the next. (More rows: /mine
+    // shows each card once.)
+    const because = [];
     for (const k of adult.filter((x) => g[x].g === 2 && have.get(x).name).sort((x, y) => (g[y].t || 0) - (g[x].t || 0))) {
       if (because.length === BECAUSE_ROWS) break;
       const these = lists.get(k).filter((x) => {
         const [type, id, , , cartoon, , date] = x;
-        return ranked(x) && !away(`${type}_${id}`) && !inBecause.has(`${type}_${id}`)
+        return ranked(x) && !away(`${type}_${id}`)
           && !(cartoon && !(g[k].card?.genre_ids || []).includes(16)) && digitalState(type, id, date, day) === 'out';
       }).slice(0, CURATED_CARDS);
       if (these.length < ROW_MIN) continue;
-      these.forEach(([type, id]) => inBecause.add(`${type}_${id}`));
       because.push([have.get(k).name, these.map(([type, id]) => [type, Number(id)])]);
     }
     const loved = Object.entries(g).filter(([k, v]) => /^movie_\d+$/.test(k) && v?.g === 2 && !isKids(k) && !marked.has(k));
@@ -3360,7 +3379,7 @@ async function kidsPool(env) {
 // rows in the taste. null: no pool or no picks (the free-form way then).
 // null: free-form. The holiday theme too: a pool chosen by taste holds few Christmas films, discover finds them.
 const THEME_POOLS = { 'With the kids': 'kids', 'On my services': null, 'New Year and Christmas films': null };
-async function themeFromPool(request, env, theme, text, taste) {
+async function themeFromPool(request, env, theme, text, taste, started) {
   if (!env.DB || THEME_POOLS[theme] === null) return null;
   const who = await cubUser(request, env);
   let pool = THEME_POOLS[theme] === 'kids' ? await kidsPool(env)
@@ -3370,7 +3389,8 @@ async function themeFromPool(request, env, theme, text, taste) {
     UNION SELECT card FROM marks WHERE who = ?1`).bind(who).all()).results.map((r) => r.card) : []);
   pool = pool.filter(([, c]) => !gone.has(`${c[1]}_${c[0]}`) && !not.has(String(c[2]).toLowerCase()));
   if (pool.length < ROW_MIN) return null;
-  const said = await askModel(env, THEME_PROMPT, `${withTaste(text, taste)}\n\nCandidates:\n${poolLines(pool)}`, 2000, THEME_MS);
+  const said = await askModel(env, THEME_PROMPT, `${withTaste(text, taste)}\n\nCandidates:\n${poolLines(pool)}`, 2000,
+    { ...THEME_MS, until: started + THEME_ALL - THEME_LAST }); // after a slow CUB, less: the stick waits 30 s
   const ids = jsonIn(said?.text || '')?.ids;
   const byKey = new Map(pool.map((p) => [p[0], p]));
   const seen = new Set();
@@ -3758,9 +3778,13 @@ async function mine(request, env) {
   const lastPlayed = new Map();
   for (const b of all) if (!lastPlayed.has(keyOf(b))) lastPlayed.set(keyOf(b), Number(b.time) || 0); // newest first
   const extra = JSON.parse(curated[0]?.extra || '[]');
-  const loved = rowsOf(extra.filter(([title]) => title !== 'Watch again'), unseenCard);
-  const again = rowsOf(extra.filter(([title]) => title === 'Watch again'), (c) => grades[`${c[1]}_${c[0]}`] === 2
-    && !marks[`${c[1]}_${c[0]}`] && !(lastPlayed.get(`${c[1]}_${c[0]}`) > Date.now() - WATCH_AGAIN_AFTER));
+  const watchAgain = (c) => grades[`${c[1]}_${c[0]}`] === 2 && !marks[`${c[1]}_${c[0]}`]
+    && !(lastPlayed.get(`${c[1]}_${c[0]}`) > Date.now() - WATCH_AGAIN_AFTER);
+  const [loved, again] = [[], []];
+  for (const [title, cards] of extra) {
+    const kept = rowsOf([[title, cards]], title === 'Watch again' ? watchAgain : unseenCard);
+    (title === 'Watch again' ? again : loved).push(...kept);
+  }
   // A series tile's line in Continue browsing: its episode to go on with, the one after
   // the furthest watched, aired: "S3 E5 · up next", or "S1 E7 · 12m left" while it is being watched.
   const nextOf = new Map();
@@ -4230,7 +4254,9 @@ async function voiceFind(request, env) {
   let understood = ask?.understood && typeof ask.understood === 'object' ? ask.understood : null;
   // a Tonight theme without the home server's understanding: chosen from the candidates the worker has (themeFromPool)
   if (!understood && text && typeof ask?.theme === 'string') {
-    const picked = await themeFromPool(request, env, ask.theme, text, ask.taste);
+    // a D1 failure (or no curated table: setup.sh not run) is the free-form way too
+    const picked = await themeFromPool(request, env, ask.theme, text, ask.taste, started)
+      .catch((e) => (console.log('theme', String(e)), null));
     if (picked) return picked;
   }
   // the reading below gets what is left of a theme's time (CUB's mirrors and the pool's models spent the rest)

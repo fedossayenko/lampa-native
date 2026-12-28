@@ -680,6 +680,11 @@ shaping; custom-drawn rows would only save Java heap, which is 3–6 MB (log row
       theme needs 4 picks from the pool (else free-form, whose discover adds), the holiday theme is free-form, and the
       free-form reading after a theme's pool gets only what is left of 26 s (CUB's mirrors and both models included);
       a refused curated title takes no franchise count; New in 4K parses its 20 only; Anthropic's call uses `within`.
+    - **Review 3** (passed, notes fixed 2026-12-28): given up on also needs the last sitting to get no further than the
+      one before (15 % then 35 % is a film watched in short sittings); a theme's D1 failure (or no `curated` table) is the
+      free-form way, not a 500; the pool's models end by what is left of the theme's 26 s (`askModel`'s `until`); the
+      curator reads only the grade fields it needs from D1 (`gradeFields`), not 465 whole cards an hour; a curated row
+      takes its picks only once it reaches 4; `inBecause` gone (one row); `extra` split once.
 
 ## Needs from you
 

@@ -4142,8 +4142,8 @@ test('For you: kids\' titles (graded or played through) seed the kids\' For you,
     5: { title: 'Good one', genres: [18], cert: 'PG-13', recs: [[12]] },
   }, { 13: [3], 15: [4] });
   played(e, 'movie_3', now - 3 * DAY, 95);
-  played(e, 'movie_4', now - 3 * DAY, 5);
-  played(e, 'movie_4', now - 3 * DAY + 7 * 3600e3, 10);
+  played(e, 'movie_4', now - 3 * DAY, 10);
+  played(e, 'movie_4', now - 3 * DAY + 7 * 3600e3, 5);
   for (const h of [0, 1, 2]) played(e, 'movie_6', now - DAY + h * 600e3, 3); // three releases tried one evening: one sitting
   await hourly(e);
   const row = (who) => JSON.parse(e.DB.raw.prepare('SELECT cards FROM foryou WHERE who = ?').get(who).cards);
@@ -4297,7 +4297,10 @@ test('Tonight: a theme without the home server is chosen from the account\'s can
 test('play log: a play with no report (percent null: a failed start, a lost report) is no stop; two evenings under 40 % are', async () => {
   const now = Date.now();
   const e = gradedEnv({ '42:7': { movie_1: { g: 2, t: 1 } } });
-  suggestTmdb({ 1: { genres: [18], cert: 'R', recs: [[7], [8], [9]] } });
+  suggestTmdb({ 1: { genres: [18], cert: 'R', recs: [[7], [8], [9], [11]] } });
+  // 15 % one evening, 35 % the next: watched in short sittings, moving on, not given up on
+  played(e, 'movie_11', now - 3 * DAY, 15);
+  played(e, 'movie_11', now - DAY, 35);
   for (const [card, percent] of [['movie_7', null], ['movie_8', 5]]) {
     played(e, card, now - 3 * DAY, percent);
     played(e, card, now - DAY, percent);
@@ -4308,7 +4311,7 @@ test('play log: a play with no report (percent null: a failed start, a lost repo
     played(e, 'movie_9', at + 600e3, 5);
   }
   await hourly(e);
-  assert.deepEqual(JSON.parse(e.DB.raw.prepare('SELECT cards FROM foryou WHERE who = ?').get('42:7').cards).map((c) => c[0]), [7]);
+  assert.deepEqual(JSON.parse(e.DB.raw.prepare('SELECT cards FROM foryou WHERE who = ?').get('42:7').cards).map((c) => c[0]), [7, 11]);
 });
 
 test('curator: Because you loved X from the newest Loved with 4 usable films; one with fewer takes none of them; Home never shows a row under 4', async () => {
@@ -4409,4 +4412,43 @@ test('curator: Watch again shows a different dozen a day, every Loved film in tu
   assert.ok(days.every((d) => d.length === 12));
   assert.equal(new Set(days.map(String)).size, 4, 'each day another dozen');
   assert.equal(new Set(days.flat()).size, 40, 'all 40 in four days');
+});
+
+test('Tonight: D1 failing (or no curated table) is the free-form way; "With the kids" after a slow CUB still ends by 26 s', async () => {
+  const e = curatorEnv();
+  e.DB.raw.exec('DROP TABLE curated');
+  e.AI = { calls: [], async run(model, input) { this.calls.push(input); return { response: '{"intent": "recommend", "candidates": []}' }; } };
+  cub({ 'users/get': { user: { id: 42 } } });
+  const res = await worker.fetch(new Request('https://w/voice/find', { method: 'POST', headers: { ...tv, ...lampa, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: 'Scare me', theme: 'Scare me' }) }), e);
+  assert.equal(res.status, 200, 'not a 500');
+  assert.ok(!e.AI.calls[0].messages[1].content.includes('Candidates:'));
+  // CUB's three mirrors each time out (4 s), Anthropic and the free model hang: the pool's models get what is left
+  const k = curatorEnv({ ANTHROPIC_API_KEY: 'sk-test' });
+  k.DB.raw.prepare("INSERT INTO foryou (who, cards, t) VALUES ('kids', '[]', 1)").run();
+  const put = k.DB.raw.prepare("INSERT INTO kids_titles (type, id, card, words, pop, ok, bg, ru, t) VALUES ('movie', ?, ?, ' ', 1, 1, 1, 0, 1)");
+  for (const id of [30, 31, 32, 33, 34]) put.run(id, JSON.stringify([id, 'movie', `K${id}`, '2019', '/k.jpg', 80, '']));
+  k.AI = { run: () => new Promise(() => {}) };
+  globalThis.fetch = (url, init) => new Promise((_, fail) => init?.signal?.addEventListener('abort', () => fail(new Error('aborted'))));
+  const timeout = AbortSignal.timeout;
+  AbortSignal.timeout = (ms) => {
+    const c = new AbortController();
+    setTimeout(() => c.abort(), ms);
+    return c.signal;
+  };
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.UTC(2026, 11, 28, 20) });
+  try {
+    const start = Date.now();
+    let done = null;
+    worker.fetch(new Request('https://w/voice/find', { method: 'POST', headers: { ...tv, ...lampa, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'A family film', theme: 'With the kids' }) }), k).then((r) => { done = r; });
+    for (let i = 0; i < 400 && !done; i++) {
+      mock.timers.tick(100);
+      await new Promise((ok) => setImmediate(ok));
+    }
+    assert.ok(done && done.status === 502 && Date.now() - start <= 26100, `${Date.now() - start} ms`);
+  } finally {
+    mock.timers.reset();
+    AbortSignal.timeout = timeout;
+  }
 });
