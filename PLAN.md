@@ -412,7 +412,9 @@ shaping; custom-drawn rows would only save Java heap, which is 3–6 MB (log row
      then "Last time": the three episodes' TMDB overviews. Away from home or with Claude down: the overviews only.
      2026-12-28: "Previously" is the worker's GET /recap now, no home server: Workers AI's gpt-oss-120b (free) from
      English Wikipedia's episode summaries (TMDB overviews where none), names checked against them, the English one
-     and each translation kept in D1 (recaps.sql); voice-claude.py's /recap is gone.
+     and each translation kept in D1 (recaps.sql) for 30 days; voice-claude.py's /recap is gone. None kept that may
+     be wrong: a refusal or a short or cut-off answer is none, nor one with a failed read (MediaWiki {"error"} too) or
+     no summary of the last episode; Wikipedia's summary only where its title and season count agree with TMDB's.
    - **8d. Tell me when it's out** (Subs, first half) — medium. A film with no RU/UA release: the button keeps it in
      D1, the hourly cron asks Torrentio for RU/UA releases, and when one is cached it shows in Coming up as Out (the
      tab's green count).

@@ -4848,6 +4848,8 @@ test('hourly cron: its whole tree\'s Worker invocations, counted, 30 at most of 
 // have asked once more, then refused (a sentence's first word too); a namesake's season page ("Show series 2", not
 // linking to the article) left out; the English recap kept as soon as it passes, so a failed translation or another
 // language costs one model call; the translation kept in D1 and read from there; a language's name in any letters.
+// a recap long enough (RECAP_MIN: 300 characters) from a short one
+const tale = (s, more = ' and so on') => s + more.repeat(34);
 test('recap: written from the episodes up to the last one watched, names checked, translated and kept', async () => {
   const list = (eps) => `{{Episode table|episodes=${eps.map(([n, title, sum]) => `
 {{Episode list
@@ -4889,24 +4891,29 @@ test('recap: written from the episodes up to the last one watched, names checked
   assert.deepEqual(wiki, [['Show (TV series) season 1', 'Show season 1', 'Show series 1', 'Show (TV series) season 2', 'Show season 2',
     'Show series 2'], ['Show (TV series)', 'List of Show (TV series) episodes', 'List of Show episodes']]);
   assert.equal(e.DB.raw.prepare('SELECT COUNT(*) AS n FROM recaps').get().n, 0, 'a refused one is not kept');
-  says = ['Previously: Ana met Bo on Mars, and Bo lied.']; // the translation fails
+  const en = tale('Previously: Ana met Bo on Mars, and Bo lied.');
+  says = [en]; // the translation fails
   assert.equal((await get()).status, 502);
   assert.deepEqual(e.DB.raw.prepare('SELECT lang, text FROM recaps').all().map((r) => ({ ...r })),
-    [{ lang: 'English', text: 'Previously: Ana met Bo on Mars, and Bo lied.' }], 'the English one kept');
+    [{ lang: 'English', text: en }], 'the English one kept');
   let calls = e.AI.calls.length;
   globalThis.fetch = async () => assert.fail('kept: nothing fetched');
-  says = ['Ранее: Ана встретила Бо на Марсе.'];
+  const ru = tale('Ранее: Ана встретила Бо на Марсе.', ' и так далее');
+  says = ['Ранее: Ана встретила Бо на Марсе.']; // too short a translation: none, not kept
+  assert.equal((await get()).status, 502);
+  calls = e.AI.calls.length;
+  says = [ru];
   const res = await get();
-  assert.deepEqual(await res.json(), { text: 'Ранее: Ана встретила Бо на Марсе.' });
+  assert.deepEqual(await res.json(), { text: ru });
   assert.equal(e.AI.calls.length, calls + 1, 'a translation only');
   assert.match(e.AI.calls.at(-1)[1].messages[0].content, /into Russian/);
-  assert.equal(e.AI.calls.at(-1)[1].messages[1].content, 'Previously: Ana met Bo on Mars, and Bo lied.');
+  assert.equal(e.AI.calls.at(-1)[1].messages[1].content, en);
   calls = e.AI.calls.length;
-  assert.deepEqual(await (await get()).json(), { text: 'Ранее: Ана встретила Бо на Марсе.' });
+  assert.deepEqual(await (await get()).json(), { text: ru });
   assert.equal(e.AI.calls.length, calls);
-  says = ['Tidligere: Ana møtte Bo på Mars.'];
+  says = [tale('Tidligere: Ana møtte Bo på Mars.', ' og så videre')];
   const nb = await worker.fetch(new Request(`https://w/recap/5/2/2?lang=${encodeURIComponent('Norwegian Bokmål')}`, { headers: tv }), e);
-  assert.deepEqual(await nb.json(), { text: 'Tidligere: Ana møtte Bo på Mars.' }, 'Bokmål is letters too');
+  assert.deepEqual(await nb.json(), { text: tale('Tidligere: Ana møtte Bo på Mars.', ' og så videre') }, 'Bokmål is letters too');
   assert.equal(e.AI.calls.length, calls + 1);
   assert.equal((await worker.fetch(new Request('https://w/recap/5/2/2'), e)).status, 403, 'the stick only');
 });
@@ -4937,9 +4944,9 @@ test('recap: redirects, a parenthesised article\'s list of episodes, the source 
     return Response.json({ query: { normalized: normalized.filter((r) => titles.includes(r.from)), redirects,
       pages: [...shown].filter((t) => pages[t]).map((title) => ({ title, revisions: [{ slots: { main: { content: pages[title] } } }] })) } });
   };
-  const e = { ...env, DB: d1(), AI: { calls: [], async run(model, input) { this.calls.push(input); return { choices: [{ message: { content: 'Tensions rise. "Ana waits." Determined, Ana goes.' } }] }; } } };
+  const e = { ...env, DB: d1(), AI: { calls: [], async run(model, input) { this.calls.push(input); return { choices: [{ message: { content: tale('Tensions rise. "Ana waits." Determined, Ana goes.') } }] }; } } };
   const res = await worker.fetch(new Request('https://w/recap/8/2/1', { headers: tv }), e);
-  assert.deepEqual(await res.json(), { text: 'Tensions rise. "Ana waits." Determined, Ana goes.' });
+  assert.deepEqual(await res.json(), { text: tale('Tensions rise. "Ana waits." Determined, Ana goes.') });
   assert.equal(e.AI.calls.length, 1, 'no word taken for a name');
   assert.equal(e.AI.calls[0].messages[1].content, 'Show (2020), up to season 2, episode 1.\n\n'
     + 'Season 1, episode 2: Ana feels the tension.\nSeason 2, episode 1: Ana determines to go.', 'episode 1 past the limit, no Kit');
@@ -4971,7 +4978,7 @@ test('recap: a season only when certain: subtitled redirects, no season headings
     return Response.json({ query: { redirects: redirects.filter((r) => titles.includes(r.from)),
       pages: [...shown].filter((t) => pages[t]).map((title) => ({ title, revisions: [{ slots: { main: { content: pages[title] } } }] })) } });
   };
-  const e = { ...env, DB: d1(), AI: { calls: [], async run(model, input) { this.calls.push(input); return { choices: [{ message: { content: 'the story goes on.' } }] }; } } };
+  const e = { ...env, DB: d1(), AI: { calls: [], async run(model, input) { this.calls.push(input); return { choices: [{ message: { content: tale('the story goes on.') } }] }; } } };
   const source = async (s, n) => {
     e.AI.calls = [];
     assert.equal((await worker.fetch(new Request(`https://w/recap/9/${s}/${n}`, { headers: tv }), e)).status, 200);
@@ -4992,7 +4999,7 @@ test('recap: a season only when certain: subtitled redirects, no season headings
   redirects = [];
   pages = { Show: `== Episodes ==\n=== Part 1 ===\n${ep(1, 'Ana wakes.')}\n=== Season Two ===\n${ep(1, 'Ana dies.')}` };
   assert.equal(await source(1, 1), 'Season 1, episode 1: TMDB 1.1.', 'no Ana dies');
-  pages = { Show: `== Episodes ==\n${ep(1, 'Ana wakes.')}\n` };
+  pages = { Show: `== Episodes ==\n${ep(1, 'Ana wakes.')}${ep(2, 'Ana sleeps.')}\n` };
   assert.equal(await source(1, 1), 'Season 1, episode 1: TMDB 1.1.', 'one section, but more seasons');
   seasons = 1;
   assert.equal(await source(1, 1), 'Season 1, episode 1: Ana wakes.', 'a one-season show: its page is season 1');
@@ -5000,9 +5007,9 @@ test('recap: a season only when certain: subtitled redirects, no season headings
   assert.equal(await source(1, 1), 'Season 1, episode 1: TMDB 1.1.', 'a number repeated: none');
   // a level-1 heading, its section up to the next level-1 one
   seasons = 2;
-  pages = { Show: `= Season 1 =\n${ep(1, 'Ana wakes.')}\n== Cast ==\n= Season 2 =\n${ep(1, 'Ana dies.')}` };
+  pages = { Show: `= Season 1 =\n${ep(1, 'Ana wakes.')}${ep(2, 'Ana sleeps.')}\n== Cast ==\n= Season 2 =\n${ep(1, 'Ana dies.')}${ep(2, 'Ana lives.')}` };
   assert.equal(await source(1, 1), 'Season 1, episode 1: Ana wakes.');
-  assert.equal(await source(2, 1), 'Season 1, episode 1: Ana wakes.\nSeason 1, episode 2: TMDB 1.2.\nSeason 2, episode 1: Ana dies.');
+  assert.equal(await source(2, 1), 'Season 1, episode 1: Ana wakes.\nSeason 1, episode 2: Ana sleeps.\nSeason 2, episode 1: Ana dies.');
 });
 
 // An episode's number: a double one's ("1–2", "5{{hr}}6") and NumParts' (EpisodeNumber2_1, _2) its last, so it is told
@@ -5015,8 +5022,8 @@ ${Object.entries(params).map(([k, v]) => ` |${k} = ${v}`).join('\n')}
  |ShortSummary = ${sum}
 }}`;
   const page = 'The second season of [[Show (TV series)|Show]].\n== Episodes ==\n{{Episode table|episodes='
-    + entry({ EpisodeNumber2: '1–2', Title: 'Wed' }, 'Ana and Bo wed.')
-    + entry({ NumParts: 2, EpisodeNumber2_1: 3, EpisodeNumber2_2: 4, Title_1: 'Cy', Title_2: 'Cy b' }, 'Cy arrives.')
+    + entry({ EpisodeNumber2: '1–2', Title: 'E1 and E2' }, 'Ana and Bo wed.')
+    + entry({ NumParts: 2, EpisodeNumber2_1: 3, EpisodeNumber2_2: 4, Title_1: 'E3', Title_2: 'E4' }, 'Cy arrives.')
     + entry({ EpisodeNumber2: 5 }, '')
     + entry({ EpisodeNumber2: 'TBA' }, 'Dee leaves.')
     + entry({ EpisodeNumber2: '5{{hr}}6' }, 'Eve returns.') + '}}';
@@ -5037,7 +5044,7 @@ ${Object.entries(params).map(([k, v]) => ` |${k} = ${v}`).join('\n')}
     if (wikiDown) throw new Error('timed out'); // the series' page, for season 1
     return Response.json({ query: { pages: [] } });
   };
-  const e = { ...env, DB: d1(), AI: { calls: [], async run(model, input) { this.calls.push(input); return { choices: [{ message: { content: 'Ana and Bo wed.' } }] }; } } };
+  const e = { ...env, DB: d1(), AI: { calls: [], async run(model, input) { this.calls.push(input); return { choices: [{ message: { content: tale('Ana and Bo wed.') } }] }; } } };
   const get = (ep) => worker.fetch(new Request(`https://w/recap/7/2/${ep}`, { headers: tv }), e);
   assert.equal((await get(1)).status, 502, 'TMDB\'s season 2 failed and Wikipedia has no E1: no season 1 recap for it');
   assert.equal(e.AI.calls.length, 0);
@@ -5045,7 +5052,7 @@ ${Object.entries(params).map(([k, v]) => ` |${k} = ${v}`).join('\n')}
   assert.equal(e.DB.raw.prepare('SELECT COUNT(*) AS n FROM recaps').get().n, 0, 'TMDB failed: not kept');
   tmdbDown = false;
   e.AI.calls = [];
-  assert.deepEqual(await (await get(3)).json(), { text: 'Ana and Bo wed.' }, 'sent');
+  assert.deepEqual(await (await get(3)).json(), { text: tale('Ana and Bo wed.') }, 'sent');
   assert.equal(e.AI.calls[0].messages[1].content, 'Show (2020), up to season 2, episode 3.\n\n'
     + 'Season 1, episode 1 "A": TMDB a.\nSeason 2, episode 1 "E1": TMDB 1.\nSeason 2, episode 2 "E2": Ana and Bo wed.\n'
     + 'Season 2, episode 3 "E3": TMDB 3.', 'the season page read though the next read failed; nothing of the 3–4 part');
@@ -5056,4 +5063,86 @@ ${Object.entries(params).map(([k, v]) => ` |${k} = ${v}`).join('\n')}
   assert.equal(e.AI.calls[0].messages[1].content.split('\n').slice(5).join('\n'), 'Season 2, episode 3 "E3": TMDB 3.\n'
     + 'Season 2, episode 4 "E4": Cy arrives.\nSeason 2, episode 5 "E5": TMDB 5.', 'no Dee (no number), no Eve (5–6)');
   assert.equal(e.DB.raw.prepare('SELECT COUNT(*) AS n FROM recaps').get().n, 1, 'every read came: kept');
+});
+
+// None kept that may be wrong: a refusal or an answer cut off (finish_reason length) is none; a MediaWiki or Wikidata
+// {"error"} at HTTP 200 is a failed read (sent, not kept); no recap when the season watched has no summary yet, and one
+// written without the last episode's summary not kept; Wikipedia's summary only where its title and numbering agree
+// with TMDB's; a kept recap expires after 30 days.
+test('recap: refusals, cut-off answers, API errors, missing summaries, shifted numbers, expiry', async () => {
+  let tmdbEps, page, wikiError, wikidataError;
+  globalThis.fetch = async (url) => {
+    const u = new URL(url);
+    if (u.pathname === '/3/tv/6') return Response.json({ name: 'Show', first_air_date: '2020-01-01', number_of_seasons: 2, external_ids: { wikidata_id: 'Q9' } });
+    if (u.pathname === '/3/tv/6/season/1') return Response.json({ episodes: [{ episode_number: 1, name: 'A', overview: 'TMDB a.' }] });
+    if (u.pathname === '/3/tv/6/season/2') return Response.json({ episodes: tmdbEps });
+    if (u.hostname === 'www.wikidata.org') {
+      return Response.json(wikidataError ? { error: { code: 'maxlag' } } : { entities: { Q9: { sitelinks: { enwiki: { title: 'Show' } } } } });
+    }
+    if (wikiError) return Response.json({ error: { code: 'internal_api_error_DBQueryError' } });
+    const titles = u.searchParams.get('titles').split('|');
+    return Response.json({ query: { pages: titles.includes('Show season 2') && page
+      ? [{ title: 'Show season 2', revisions: [{ slots: { main: { content: page } } }] }] : [] } });
+  };
+  let says;
+  const e = { ...env, DB: d1(), AI: { calls: [], async run(model, input) { this.calls.push(input); return says(); } } };
+  const said = (content, finish = 'stop') => () => ({ choices: [{ message: { content }, finish_reason: finish }] });
+  const kept = () => e.DB.raw.prepare('SELECT COUNT(*) AS n FROM recaps').get().n;
+  const get = (ep) => worker.fetch(new Request(`https://w/recap/6/2/${ep}`, { headers: tv }), e);
+  const ep = (n, title, sum) => `{{Episode list\n |EpisodeNumber2 = ${n}\n |Title = ${title}\n |ShortSummary = ${sum}\n}}`;
+  const source = () => e.AI.calls.at(-1).messages[1].content.split('\n\n')[1];
+  tmdbEps = [1, 2].map((n) => ({ episode_number: n, name: `E${n}`, overview: `TMDB ${n}.` }));
+  page = null;
+  // a refusal passes the name check ("I" is an opener): too short, none
+  says = said("I'm sorry, but I can't help with that.");
+  assert.equal((await get(2)).status, 502, 'a refusal');
+  assert.equal(kept(), 0);
+  // cut off: none, and not asked again for names
+  e.AI.calls = [];
+  says = said(tale('Ana and'), 'length');
+  assert.equal((await get(2)).status, 502, 'cut off');
+  assert.equal(e.AI.calls.length, 1);
+  assert.equal(kept(), 0);
+  // an API error at HTTP 200: a failed read, the recap (TMDB's) sent, not kept
+  says = said(tale('the story goes on.'));
+  for (const [wd, wp] of [[true, false], [false, true]]) {
+    [wikidataError, wikiError] = [wd, wp];
+    assert.equal((await get(2)).status, 200);
+    assert.equal(kept(), 0, wd ? 'Wikidata maxlag' : 'MediaWiki internal_api_error');
+  }
+  [wikidataError, wikiError] = [false, false];
+  // the season watched has no summary yet (E1 on the night it airs): none, not a recap of season 1
+  e.AI.calls = [];
+  tmdbEps = [{ episode_number: 1, name: 'E1', overview: '' }];
+  assert.equal((await get(1)).status, 404);
+  assert.equal(e.AI.calls.length, 0);
+  // the last episode watched has none: sent, not kept
+  tmdbEps = [1, 2].map((n) => ({ episode_number: n, name: `E${n}`, overview: n === 1 ? 'TMDB 1.' : '' }));
+  assert.equal((await get(2)).status, 200);
+  assert.equal(kept(), 0, 'E2 has no summary');
+  // Wikipedia's E2 titled otherwise than TMDB's: TMDB's overview; a title only part of the other's agrees
+  tmdbEps = [1, 2].map((n) => ({ episode_number: n, name: ['The Wedding', 'Episode 2'][n - 1], overview: `TMDB ${n}.` }));
+  page = `The second season of [[Show]].\n${ep(1, 'Wedding', 'Ana weds.')}${ep(2, 'Cy', 'Cy arrives.')}`;
+  await get(2);
+  assert.equal(source(), 'Season 1, episode 1 "A": TMDB a.\nSeason 2, episode 1 "The Wedding": Ana weds.\n'
+    + 'Season 2, episode 2 "Episode 2": Cy arrives.', 'a placeholder name tells nothing');
+  e.DB.raw.prepare('DELETE FROM recaps').run();
+  tmdbEps[1].name = 'Dee';
+  await get(2);
+  assert.match(source(), /episode 1 "The Wedding": Ana weds\.\nSeason 2, episode 2 "Dee": TMDB 2\.$/, 'Cy is not Dee');
+  e.DB.raw.prepare('DELETE FROM recaps').run();
+  // TMDB's season one episode longer (a double one split): Wikipedia's numbers can't be trusted, TMDB's for all
+  tmdbEps = [1, 2, 3].map((n) => ({ episode_number: n, overview: `TMDB ${n}.` }));
+  await get(2);
+  assert.match(source(), /Season 2, episode 1: TMDB 1\.\nSeason 2, episode 2: TMDB 2\.$/);
+  assert.equal(kept(), 1);
+  // kept 30 days: then written again, and the expired rows dropped
+  e.AI.calls = [];
+  await get(2);
+  assert.equal(e.AI.calls.length, 0, 'kept');
+  e.DB.raw.prepare('UPDATE recaps SET t = ?').run(Date.now() - 31 * 86400000);
+  e.DB.raw.prepare("INSERT INTO recaps VALUES (6, 1, 1, 'English', 'old', 0)").run();
+  await get(2);
+  assert.equal(e.AI.calls.length, 1, 'expired: written again');
+  assert.deepEqual(e.DB.raw.prepare('SELECT season, episode FROM recaps').all().map((r) => ({ ...r })), [{ season: 2, episode: 2 }]);
 });

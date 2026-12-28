@@ -1098,13 +1098,20 @@ async function notes(request, env, type, id, kind) {
 // an episode it has none of; only episodes up to that one, so it can't tell what comes after. An answer with a word
 // written in capitals that the summaries don't have (a made-up name, or one from what the model knows of later seasons)
 // is refused: 502, nothing kept, asked again next time; one written while a Wikipedia or TMDB read failed is sent, not
-// kept, and none is written (502) when that leaves nothing of the season being watched.
+// kept, and none is written (502) when that leaves nothing of the season being watched. None either (404) when the
+// summaries have nothing of that season yet (its E1 on the night it airs); one written while the last episode watched
+// has no summary is sent, not kept. An answer cut off (finish_reason length) or shorter than RECAP_MIN (a refusal:
+// "I'm sorry, but I can't help with that.") is none. A kept one expires after RECAP_KEEP_MS, so a wrong one is written
+// again.
 // For the stick (X-Play-Token).
 // gpt-oss-120b (in the account's catalog 2026-12-28): free in Workers AI's daily allowance (~300 neurons a recap of 10k).
 const RECAPS = '@cf/openai/gpt-oss-120b';
 const RECAP_MS = 45000; // each model call (a reasoning model: 3-44 s seen)
 const RECAP_ALL = 140000; // the whole route (reads and three model calls at most): the stick waits 150 s
 const RECAP_SOURCE_MAX = 30000; // characters of summaries, the oldest dropped first
+const RECAP_KEEP_MS = 30 * 86400000; // a kept recap is written again after 30 days
+// ~150 words: 300+ characters; Chinese, Japanese, Korean ~200 (voice-claude.py's old floor). Shorter: a refusal, a stub
+const recapMin = (lang) => (/^(Chinese|Japanese|Korean|Cantonese)\b/.test(lang) ? 120 : 300);
 const WIKI = { headers: { 'User-Agent': 'lampa-native (https://github.com/fedossayenko/lampa-native)' } }; // Wikimedia refuses none
 const RECAP_PROMPT = [
   'You write a short "Previously on" recap for a viewer who is about to go on with a TV series.',
@@ -1122,10 +1129,14 @@ async function recap(request, env, id, season, episode) {
   const lang = new URL(request.url).searchParams.get('lang') || 'English';
   if (!/^\p{L}[\p{L} -]{1,29}$/u.test(lang)) return corsError(request, 'Bad language.', 400); // "Norwegian Bokmål"
   const answer = (text) => voiceAnswer(request, { text });
-  const keptIn = async (l) => (await env.DB.prepare('SELECT text FROM recaps WHERE id = ? AND season = ? AND episode = ? AND lang = ?')
-    .bind(id, season, episode, l).first())?.text;
-  const keep = (l, text) => env.DB.prepare('INSERT OR REPLACE INTO recaps (id, season, episode, lang, text, t) VALUES (?, ?, ?, ?, ?, ?)')
-    .bind(id, season, episode, l, text, Date.now()).run();
+  const keptIn = async (l) => (await env.DB.prepare('SELECT text FROM recaps WHERE id = ? AND season = ? AND episode = ? AND lang = ?'
+    + ' AND t > ?').bind(id, season, episode, l, Date.now() - RECAP_KEEP_MS).first())?.text;
+  // the expired ones go when a new one is kept
+  const keep = async (l, text) => {
+    await env.DB.prepare('DELETE FROM recaps WHERE t <= ?').bind(Date.now() - RECAP_KEEP_MS).run();
+    await env.DB.prepare('INSERT OR REPLACE INTO recaps (id, season, episode, lang, text, t) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(id, season, episode, l, text, Date.now()).run();
+  };
   const kept = await keptIn(lang);
   if (kept) return answer(kept);
   const until = Date.now() + RECAP_ALL;
@@ -1139,7 +1150,10 @@ async function recap(request, env, id, season, episode) {
     if (whole) await keep('English', en);
   }
   const text = lang === 'English' ? en : await recapRun(env, recapTranslate(lang), en, until);
-  if (!text) return corsError(request, 'No recap.', 502);
+  if (text.length < recapMin(lang)) {
+    console.log('recap translation refused', id, season, episode, lang, text.slice(0, 200) || 'no answer');
+    return corsError(request, 'No recap.', 502);
+  }
   if (lang !== 'English' && whole) await keep(lang, text);
   return answer(text);
 }
@@ -1159,18 +1173,30 @@ async function recapEnglish(env, id, season, episode, until) {
   // a season TMDB didn't give (an error, a timeout) is a failed read too: its summaries may be what is missing
   const failed = wikiRead.failed || tmdbSeasons.some((s) => !s);
   const lines = [];
+  let lastTold = false; // the last episode watched has a summary
   seasons.forEach((k, i) => {
     const told = new Map((tmdbSeasons[i]?.episodes || []).map((e) => [e.episode_number, e]));
-    const own = wiki.get(k) || new Map();
+    let own = wiki.get(k) || new Map();
+    // Wikipedia numbering the season otherwise (a double episode TMDB splits): its E2 may be TMDB's E3, a spoiler
+    if (told.size && own.size && Math.max(...told.keys()) !== Math.max(...own.keys())) {
+      console.log('recap numbering', id, k, Math.max(...told.keys()), Math.max(...own.keys()));
+      own = new Map();
+    }
     const last = k === season ? episode : Math.max(0, ...told.keys(), ...own.keys());
     for (let e = 1; e <= last; e++) {
-      const summary = own.get(e)?.summary || told.get(e)?.overview || '';
-      const name = told.get(e)?.name || own.get(e)?.title || '';
+      const wiki = own.get(e), tm = told.get(e);
+      const theirs = wiki?.summary && !otherTitles(wiki.title, tm?.name) ? wiki.summary : '';
+      const summary = theirs || tm?.overview || '';
+      const name = tm?.name || wiki?.title || '';
       if (summary) lines.push(`Season ${k}, episode ${e}${name ? ` "${name}"` : ''}: ${summary}`);
+      if (summary && k === season && e === episode) lastTold = true;
     }
   });
-  // nothing of the season being watched because a read failed: a recap of the season before would be the wrong one
-  if (failed && !lines.some((l) => l.startsWith(`Season ${season},`))) return { status: 502, error: 'Sources unavailable.' };
+  // nothing of the season being watched: a recap of the season before would be the wrong one (a read failed: 502, else
+  // nothing is told of it yet, 404)
+  if (!lines.some((l) => l.startsWith(`Season ${season},`))) {
+    return failed ? { status: 502, error: 'Sources unavailable.' } : { status: 404, error: 'Nothing to tell it from.' };
+  }
   while (lines.length > 1 && lines.join('\n').length > RECAP_SOURCE_MAX) lines.shift();
   if (!lines.length) return { status: 404, error: 'Nothing to tell it from.' };
   const source = `${show.name} (${(show.first_air_date || '').slice(0, 4)}), up to season ${season}, episode ${episode}.\n\n`
@@ -1183,12 +1209,13 @@ async function recapEnglish(env, id, season, episode, until) {
     en = await recapRun(env, `${RECAP_PROMPT}\nThese words are not in the summaries, leave them out: ${made.join(', ')}.`, source, until);
     made = en ? unsourced(en, source) : [];
   }
-  if (!en || made.length) {
-    console.log('recap refused', id, season, episode, made.join(' ') || 'no answer');
+  if (en.length < recapMin('English') || made.length) {
+    console.log('recap refused', id, season, episode, made.join(' ') || en.slice(0, 200) || 'no answer');
     return { status: 502, error: 'No recap.' };
   }
-  // written without a source that failed to come: sent, but not kept (asked again next time)
-  return { text: en, whole: !failed };
+  // written without a source that failed to come, or without the last episode's summary: sent, but not kept (asked
+  // again next time)
+  return { text: en, whole: !failed && lastTold };
 }
 
 // RECAPS' answer as text, '' on a failure or past RECAP_MS. Low reasoning (reasoning_effort: Workers AI's chat format
@@ -1196,9 +1223,23 @@ async function recapEnglish(env, id, season, episode, until) {
 async function recapRun(env, system, user, until) {
   const ms = Math.min(RECAP_MS, until - Date.now());
   if (ms <= 0) return '';
-  const { said } = await readsRun(env, [{ role: 'system', content: system }, { role: 'user', content: user }], 4000,
+  const { o, said } = await readsRun(env, [{ role: 'system', content: system }, { role: 'user', content: user }], 4000,
     ms, { model: RECAPS, reasoning_effort: 'low' });
+  if (o?.choices?.[0]?.finish_reason === 'length') return ''; // cut off: half a recap
   return typeof said === 'string' ? said.trim() : '';
+}
+
+// Whether an episode's Wikipedia title and TMDB's name are clearly two episodes (Wikipedia's numbers shifted): neither
+// holds the other and they share no word of 3+ letters ("Chapter", "Part" and "Episode" aside). A missing one, or
+// TMDB's "Episode 3" placeholder, tells nothing.
+function otherTitles(a, b) {
+  const words = (s) => (s || '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+  const [x, y] = [words(a), words(b)];
+  if (!x.length || !y.length || /^episode \d+$/.test(y.join(' '))) return false;
+  const [s, t] = [x.join(' '), y.join(' ')];
+  if (s.includes(t) || t.includes(s)) return false;
+  const plain = (w) => w.length >= 3 && !['chapter', 'part', 'episode', 'the', 'and'].includes(w);
+  return !x.filter(plain).some((w) => y.includes(w));
 }
 
 // The words of text written with a capital that the source doesn't have in any case: a name the model made up, or
@@ -1240,7 +1281,9 @@ async function wikiSeasons(qid, seasons, left, count) {
   const got = new Map();
   // JSON from url, null on a failure (a timeout, an error status, a bad body): then failed, and what was read kept
   let failed = false;
+  // an API error comes as HTTP 200 with {error: {code}} (maxlag, internal_api_error_*): a failed read too
   const read = (url) => fetch(url, { ...WIKI, ...within(left(8000)) }).then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+    .then((j) => (j?.error ? Promise.reject(j.error.code || 'error') : j))
     .catch((e) => { console.log('wiki', url.slice(0, 80), String(e)); failed = true; return null; });
   if (!/^Q\d+$/.test(qid || '')) return { got, failed };
   const wd = await read(`https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=sitelinks`
@@ -1279,11 +1322,11 @@ async function wikiSeasons(qid, seasons, left, count) {
       const text = page.revisions?.[0]?.slots?.main?.content;
       if (!text || !(base === title || own.has(page.title) || page.title.includes(title)
         || linked.test(text.split(/\n==/)[0]))) continue;
-      const headed = seasonHeads(text).length > 0, claimed = [...(claims.get(page.title) || [])];
+      const heads = seasonHeads(text), claimed = [...(claims.get(page.title) || [])];
       for (const k of seasons) {
-        const whole = !headed && (claimed.length ? claimed.length === 1 && claimed[0] === k : count === 1 && k === 1);
-        if (got.has(k) || !(headed || whole)) continue;
-        const found = wikiEpisodes(text, k, whole);
+        const whole = !heads.length && (claimed.length ? claimed.length === 1 && claimed[0] === k : count === 1 && k === 1);
+        if (got.has(k) || !(heads.length || whole)) continue;
+        const found = wikiEpisodes(whole ? [text] : heads.filter((h) => h.n === k).map((h) => text.slice(h.at, h.end)));
         if (found.size) got.set(k, found);
       }
     }
@@ -1304,12 +1347,12 @@ function seasonHeads(text) {
   });
 }
 
-// The {{Episode list}} templates (and /sublist's) of season n in a page's wikitext: whole, all of the page's; else
-// under its "Season n" / "Series n" headings, the first such section that has them (Reception's "Season 1" has
-// none). A number read twice in it (the numbers restart: parts, seasons under other headings): none, fail closed.
-// -> Map(episode number -> {title, summary}), plain text.
-function wikiEpisodes(text, n, whole) {
-  const parts = whole ? [text] : seasonHeads(text).filter((h) => h.n === n).map((h) => text.slice(h.at, h.end));
+// The {{Episode list}} templates (and /sublist's) of a season in a page's wikitext: in parts, a season's (the whole
+// page, or its "Season n" / "Series n" sections), the first that has summaries (Reception's "Season 1" has none). A
+// number read twice in it (the numbers restart: parts, seasons under other headings): none, fail closed.
+// -> Map(episode number -> {title, summary}), plain text; numbered entries with no summary too (summary ''), so its
+// highest number is the season's count as Wikipedia has it.
+function wikiEpisodes(parts) {
   for (const part of parts) {
     const found = new Map(), seen = new Set();
     for (let at = part.indexOf('{{Episode list'); at >= 0; at = part.indexOf('{{Episode list', at + 2)) {
@@ -1319,9 +1362,9 @@ function wikiEpisodes(text, n, whole) {
       seen.add(number);
       const summary = plain(p.ShortSummary || '');
       const title = p.Title ?? Object.keys(p).filter((k) => /^Title_\d+$/.test(k)).map((k) => p[k]).join(' / ');
-      if (summary && number) found.set(number, { title: plain(title || ''), summary });
+      if (number) found.set(number, { title: plain(title || ''), summary });
     }
-    if (found.size) return found;
+    if ([...found.values()].some((x) => x.summary)) return found;
   }
   return new Map();
 }

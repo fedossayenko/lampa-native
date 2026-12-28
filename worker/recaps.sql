@@ -7,6 +7,6 @@ CREATE TABLE IF NOT EXISTS recaps (
   episode INTEGER NOT NULL, -- episode, the last one watched
   lang TEXT NOT NULL,       -- written in ("Russian", "English": the app's Settings.language)
   text TEXT NOT NULL,
-  t INTEGER NOT NULL,       -- written at (ms)
+  t INTEGER NOT NULL,       -- written at (ms); read for 30 days (RECAP_KEEP_MS), then written again
   PRIMARY KEY (id, season, episode, lang)
 );
