@@ -1250,11 +1250,19 @@ function otherTitles(a, b) {
   return !x.filter(plain).some((w) => y.includes(w));
 }
 
-// The words of text written with a capital that the source doesn't have in any case: a name the model made up, or
-// brought from what it knows of the series (maybe from after the last episode watched). A sentence's first word is
-// capitalised anyway, so it counts only when it is no common opener (RECAP_OPENERS) and no word of the source starts
-// as it does (its first five letters, the whole of a shorter one: "Tensions" for their "tension", "Determined" for
-// "determines"); "Zed kills Bo." still refused. Sentences end at . ! ? … or : and any closing quote or bracket.
+// The words of text written with a capital that the source doesn't have: a name the model made up, or brought from
+// what it knows of the series (maybe from after the last episode watched). "Zed kills Bo." is refused; what isn't a
+// new name is let through (seen refused live, Loki S2 E3: "Lokis", "God of Mischief", "Keeper"):
+// - a word of the source in any case ("Void" for their "void"), its plural or possessive ("Lokis", "Keepers'");
+// - one of 5+ letters that starts as a source word does (its first five letters: "Keeper" for "Time-Keepers",
+//   "Tensions" for "tension", "Determined" for "determines");
+// - a title (RECAP_TITLES: "King", "Agent") and the word after it and "of", "in" or "from" ("God of Mischief", "King
+//   in the North");
+// - an acronym of words of the source ("TVA" for "Time Variance Authority", "ER" for "emergency room"), and words
+//   written with capitals whose initials are an acronym of the source ("Time Variance Authority" for "TVA").
+// A sentence's first word is capitalised anyway: a common opener (RECAP_OPENERS) passes too, and a word ending as
+// few names do (-ing, -ed, -ly, -ion(s), -ness, -ment(s): "Tensions", "Rescued"). Sentences end at . ! ? …
+// or : and any closing quote or bracket.
 const RECAP_OPENERS = new Set(('a after again all also although amid an and angry anyway as at back because before '
   + 'both but by convinced desperate despite determined during each earlier elsewhere even eventually every everyone '
   + 'everything faced feeling finally following for from having he her here his how however i if in instead it its '
@@ -1262,14 +1270,63 @@ const RECAP_OPENERS = new Set(('a after again all also although amid an and angr
   + 'over previously realizing she since so some soon still suddenly that the their them then there these they '
   + 'things this those though throughout to together trouble ultimately unable under unaware until upon we what '
   + 'when where whether which while who whose why with within without worse yet you').split(' '));
+const RECAP_TITLES = new Set(('agent aunt baron boss brother captain chancellor chief colonel commander commissioner '
+  + 'councillor count countess dame detective director doctor dr duchess duke emperor empress father general god '
+  + 'goddess governor grandfather grandma grandmother grandpa judge king lady lieutenant lord madam major master mayor '
+  + 'minister miss mother mr mrs ms officer pope president prince princess professor queen saint senator sergeant '
+  + 'sheriff sir sister uncle').split(' '));
+const RECAP_JOINS = new Set(['of', 'the', 'and', 'for', 'de']); // inside a name: "Battle of New York"
+// "lokis" -> "loki", "keepers" -> "keeper", "stories" -> "story", "boss" stays
+const singular = (w) => (/ies$/.test(w) && w.length > 4 ? `${w.slice(0, -3)}y` : /[^s]s$/.test(w) && w.length > 3 ? w.slice(0, -1) : w);
+// the initials of runs of words written with capitals and of each part of them (joins inside skipped): "The Time
+// Variance Authority" -> TTVA, TVA, VA…
+function recapInitials(sentence) {
+  const out = [];
+  let run = [];
+  const end = () => {
+    for (let a = 0; a < run.length; a++) {
+      for (let b = a + 2; b <= Math.min(run.length, a + 6); b++) {
+        const at = run.slice(a, b);
+        out.push({ at, initials: at.map((x) => sentence[x][0]).join('').toUpperCase() });
+      }
+    }
+    run = [];
+  };
+  sentence.forEach((w, i) => {
+    if (/^\p{Lu}/u.test(w) && !/^\p{Lu}{2,}$/u.test(w)) run.push(i);
+    else if (!(run.length && RECAP_JOINS.has(w))) end();
+  });
+  end();
+  return out;
+}
+// whether s[i] follows a title and "of", "in" or "from" (and "the"): "God of Mischief", "King in the North"
+const titled = (s, i) => {
+  const at = s[i - 1] === 'the' ? i - 2 : i - 1;
+  return at >= 1 && ['of', 'in', 'from'].includes(s[at]) && RECAP_TITLES.has(s[at - 1].toLowerCase());
+};
 function unsourced(text, source) {
-  const words = source.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
-  const known = new Set(words);
-  const stems = new Set(words.filter((w) => w.length >= 5).map((w) => w.slice(0, 5)));
-  const sourced = (w) => known.has(w) || (w.length >= 6 && stems.has(w.slice(0, 5)));
-  return text.split(/[.!?…:]+["”’')\]]*\s+|\n+/).flatMap((s) => (s.match(/[\p{L}\p{N}]+/gu) || [])
-    .filter((w, i) => i > 0 || !(RECAP_OPENERS.has(w.toLowerCase()) || sourced(w.toLowerCase()))))
-    .filter((w) => w.length > 1 && /^\p{Lu}/u.test(w) && !known.has(w.toLowerCase()));
+  const split = (t) => t.split(/[.!?…:]+["”’')\]]*\s+|\n+/).map((x) => x.match(/[\p{L}\p{N}]+/gu) || []);
+  const words = source.match(/[\p{L}\p{N}]+/gu) || [];
+  const known = new Set(words.map((w) => singular(w.toLowerCase())));
+  const stems = new Set(words.filter((w) => w.length >= 5).map((w) => w.slice(0, 5).toLowerCase()));
+  const acronyms = new Set(words.filter((w) => /^\p{Lu}{2,6}$/u.test(w)));
+  // the initials of the source's runs of 2-6 words, in any case, joins skipped ("ER" for "emergency room", "BLT" for
+  // "Bureau of Lost Time")
+  const phrases = new Set(split(source).map((s) => s.filter((w) => !RECAP_JOINS.has(w.toLowerCase())))
+    .flatMap((s) => s.flatMap((_, i) => [2, 3, 4, 5, 6].filter((n) => i + n <= s.length)
+      .map((n) => s.slice(i, i + n).map((w) => w[0]).join('').toUpperCase()))));
+  const sourced = (w) => {
+    const l = w.toLowerCase();
+    return known.has(singular(l)) || (l.length >= 5 && stems.has(l.slice(0, 5))) || RECAP_TITLES.has(l)
+      || (/^\p{Lu}{2,6}$/u.test(w) && phrases.has(w));
+  };
+  return split(text).flatMap((s) => {
+    const spelt = new Set(recapInitials(s).filter((r) => acronyms.has(r.initials)).flatMap((r) => r.at));
+    return s.filter((w, i) => w.length > 1 && /^\p{Lu}/u.test(w) && !(i === 0 && (RECAP_OPENERS.has(w.toLowerCase())
+      || /^\p{L}{3,}(?:ing|ed|ly|ions?|ness|ments?)$/u.test(w)))
+      && !sourced(w) && !spelt.has(i)
+      && !titled(s, i));
+  });
 }
 
 // The seasons' episodes from the English Wikipedia: {got: Map(season -> Map(episode -> {title, summary})), failed}, a
