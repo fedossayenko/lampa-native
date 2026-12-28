@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Future;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -729,9 +730,9 @@ final class FilmPage extends Main.Part {
                 Home.Card next = f.nextPart(m.cub::watched);
                 if (next != null && b.isAttachedToWindow() && m.overlay == null) nextBar(next, f.collection(), x, y);
             };
-            gradeBar(c, f.original(), x, y, g -> {
+            gradeBar(c, f.original(), x, y, (g, open) -> {
                 paintGrade(b, g);
-                if (then != null) then.run();
+                if (open && then != null) then.run(); // Back while it saved: no Next bar either
             }, null, asked, then);
         };
         b.setOnClickListener(v -> under.accept(null));
@@ -762,7 +763,7 @@ final class FilmPage extends Main.Part {
         View strip = (View) card.getParent().getParent(); // under the row: a card beside may take two lines
         int[] p = new int[2];
         strip.getLocationInWindow(p);
-        gradeBar(c, "", p[0], p[1] + strip.getHeight() + m.dp(12), g -> {
+        gradeBar(c, "", p[0], p[1] + strip.getHeight() + m.dp(12), (g, open) -> {
             if (!rate) return;
             ViewGroup line = (ViewGroup) card.getParent();
             int i = line.indexOfChild(card);
@@ -773,9 +774,9 @@ final class FilmPage extends Main.Part {
 
     // The grade bar: the grades as pills on an opaque bar at x, y, and what the focused
     // one does under them. saved: after a grade is saved (the page's ★ repainted). open: Home's "Open film" (null on
-    // the film page, which offers No grade instead). asked: the film's name when it opened by itself after the film
+    // the film page, which offers No grade instead); its second argument: the bar was still open (not Back meanwhile). asked: the film's name when it opened by itself after the film
     //: "How was it?" over the pills and Later after them. later: after Later (null: closes only).
-    void gradeBar(Home.Card c, String original, int x, int y, Consumer<String> saved, Runnable open,
+    void gradeBar(Home.Card c, String original, int x, int y, BiConsumer<String, Boolean> saved, Runnable open,
                           String asked, Runnable later) {
         String now = m.cub.grades().get(Timeline.card(c));
         LinearLayout pills = m.ux.trapped();
@@ -860,7 +861,7 @@ final class FilmPage extends Main.Part {
             new int[] {0xff111111, x == null ? Color.WHITE : Color.parseColor(x[2])}));
     }
 
-    void setGrade(Home.Card c, String original, String g, Consumer<String> saved) {
+    void setGrade(Home.Card c, String original, String g, BiConsumer<String, Boolean> saved) {
         Cub.Account a = m.account();
         View panel = m.overlay;
         Toast.makeText(m, "Saving…", Toast.LENGTH_SHORT).show();
@@ -874,8 +875,9 @@ final class FilmPage extends Main.Part {
             if (g == null) graded.remove(Timeline.card(c));
             else graded.put(Timeline.card(c), g);
             m.cub = m.cub.withGrades(graded);
-            if (m.overlay == panel) m.closeOverlay(); // not Back meanwhile
-            saved.accept(g);
+            boolean open = m.overlay == panel; // not Back meanwhile
+            if (open) m.closeOverlay();
+            saved.accept(g, open);
             m.loadMine(); // Home's Rate what you watched
         }, () -> { });
     }
@@ -915,6 +917,7 @@ final class FilmPage extends Main.Part {
     // marks come); keep the keys per film if that shows up
     void loadMarks(Film f) {
         if (m.kids) {
+            m.marksOf.add(Timeline.original(f)); // kept here: known at once
             m.kidsScreen.loadMarks();
             return;
         }
@@ -924,6 +927,7 @@ final class FilmPage extends Main.Part {
             return Timeline.marks(a.body());
         }, got -> {
             Timeline.merge(m.marks, got, m.played);
+            m.marksOf.add(Timeline.original(f));
             remark();
         }, () -> { }); // no marks
     }

@@ -42,12 +42,14 @@ final class Timeline {
     // A series' episode keys, comma-separated: the worker's /timeline?hash= for its marks. The first 1000 (~11 KB:
     // Cloudflare takes 16 KB of URL). A film: its own key.
     // ponytail: past 1000 episodes (One Piece) the later ones get no marks; POST the keys if one is watched here
+    static final int KEYS = 1000;
+
     static String keys(Film f) {
         if (f.episodes().isEmpty()) return key(f, 0, 0);
         StringJoiner all = new StringJoiner(",");
         int n = 0;
         for (Film.Season s : f.episodes()) {
-            for (int e = 1; e <= s.episodes() && n++ < 1000; e++) all.add(key(f, s.number(), e));
+            for (int e = 1; e <= s.episodes() && n++ < KEYS; e++) all.add(key(f, s.number(), e));
         }
         return all.toString();
     }
@@ -162,20 +164,28 @@ final class Timeline {
     static int[] upNext(List<Film.Season> seasons, BiFunction<Integer, Integer, Point> mark) {
         int[] at = resume(seasons, mark);
         if (at != null) return at;
-        // resume()'s null: nothing played, or the last episode watched (then the furthest one played is that one)
-        Film.Season first = null, last = null;
-        for (Film.Season s : seasons) {
-            if (s.episodes() == 0) continue;
-            if (first == null) first = s;
-            last = s;
-        }
-        return last == null || state(mark.apply(last.number(), last.episodes())) != State.NONE ? null
-            : new int[] {first.number(), 1};
+        // resume()'s null: nothing played, or the last episode watched (then the furthest one played is that one).
+        // The worker sends only seasons with episodes, and Episodes opens with at least one.
+        Film.Season last = seasons.get(seasons.size() - 1);
+        return state(mark.apply(last.number(), last.episodes())) != State.NONE ? null
+            : new int[] {seasons.get(0).number(), 1};
     }
 
-    // Whether an episode's still and overview stay hidden (Episodes): one after next (upNext) that was never played.
-    static boolean hidden(int[] next, int season, int episode, Point p) {
-        return next != null && state(p) == State.NONE && (season > next[0] || season == next[0] && episode > next[1]);
+    // Whether an episode's still and overview stay hidden (Episodes): one after next (upNext) that was never played,
+    // and whose mark was asked for (keys(): past them unknown, so shown).
+    static boolean hidden(List<Film.Season> seasons, int[] next, int season, int episode, Point p) {
+        return next != null && state(p) == State.NONE && (season > next[0] || season == next[0] && episode > next[1])
+            && asked(seasons, season, episode);
+    }
+
+    // Whether keys() asks for an episode's mark: one of the first KEYS, in the seasons' order.
+    static boolean asked(List<Film.Season> seasons, int season, int episode) {
+        int n = 0;
+        for (Film.Season s : seasons) {
+            if (s.number() == season) return n + episode <= KEYS;
+            n += s.episodes();
+        }
+        return false;
     }
 
     // The worker's answer into the marks, never over a key DDD answered about this session (played): DDD's POST may

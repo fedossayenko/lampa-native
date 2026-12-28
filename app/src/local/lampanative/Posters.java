@@ -193,7 +193,7 @@ final class Posters extends Main.Part {
                     Log.w(Main.TAG, "picture " + url + " is gone");
                     m.ui.post(() -> {
                         loading.remove(p);
-                        p.setTag(null);
+                        if (url.equals(p.getTag())) p.setTag(null);
                     });
                     return;
                 }
@@ -206,6 +206,11 @@ final class Posters extends Main.Part {
                 // again reloads what is.
                 if (m.stopped || !p.isAttachedToWindow() || !near(p)) {
                     if (done != null) done.recycle(); // never shown: its pixels (native) go now, not at some later GC
+                    return;
+                }
+                if (!url.equals(p.getTag())) { // another picture meanwhile, or none (Episodes hid it)
+                    if (done != null) done.recycle();
+                    if (p.getTag() != null) loadPicture(p);
                     return;
                 }
                 if (done == null) {

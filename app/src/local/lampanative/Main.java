@@ -180,6 +180,7 @@ public class Main extends Activity {
     // marks: from the worker when a series' seasons open, and from DDD's answers (UI thread)
     final Map<String, Timeline.Point> marks = new HashMap<>();
     final Set<String> played = new HashSet<>(); // keys DDD answered about this session: newer than the worker's
+    final Set<String> marksOf = new HashSet<>(); // series (Timeline.original) whose marks came: Episodes hides only then
     volatile long refusedAt; // when the streams addon last refused the worker (Sources.refusedLately); 0: never
     static int alive; // Mains in this process (UI thread): AskActivity ends one that has none
     String updateRepo; // the build's UPDATE_REPO, "owner/name" ("" made by hand): whose releases Settings → Update offers

@@ -67,12 +67,23 @@ class TimelineTest {
         Timeline.Point watched = new Timeline.Point(2300, 2400, 95);
         int[] fresh = Timeline.upNext(s, (a, b) -> null);
         assert java.util.Arrays.equals(fresh, new int[] {1, 1});
-        assert !Timeline.hidden(fresh, 1, 1, null) && Timeline.hidden(fresh, 1, 2, null) && Timeline.hidden(fresh, 2, 1, null);
+        assert !Timeline.hidden(s, fresh, 1, 1, null) && Timeline.hidden(s, fresh, 1, 2, null) && Timeline.hidden(s, fresh, 2, 1, null);
         int[] next = Timeline.upNext(s, (a, b) -> a == 1 && b <= 2 ? watched : null);
         assert java.util.Arrays.equals(next, new int[] {1, 3});
-        assert !Timeline.hidden(next, 1, 2, watched) && !Timeline.hidden(next, 1, 3, null) && Timeline.hidden(next, 2, 1, null);
-        assert !Timeline.hidden(next, 2, 2, watched) : "played out of order: shown";
-        assert Timeline.upNext(s, (a, b) -> watched) == null && !Timeline.hidden(null, 2, 2, null) : "all watched";
+        assert !Timeline.hidden(s, next, 1, 2, watched) && !Timeline.hidden(s, next, 1, 3, null) && Timeline.hidden(s, next, 2, 1, null);
+        assert !Timeline.hidden(s, next, 2, 2, watched) : "played out of order: shown";
+        assert Timeline.upNext(s, (a, b) -> watched) == null && !Timeline.hidden(s, null, 2, 2, null) : "all watched";
+        assert !Timeline.hidden(s, null, 2, 1, null) : "marks unknown (Episodes' upNext null): none hidden";
+    }
+
+    // Past the first KEYS episodes keys() asks for, a mark is unknown: never hidden (One Piece watched past 1000).
+    void testHiddenOnlyAsked() {
+        List<Film.Season> s = List.of(new Film.Season(1, 600), new Film.Season(2, 600));
+        assert Timeline.asked(s, 1, 600) && Timeline.asked(s, 2, 400) && !Timeline.asked(s, 2, 401) && !Timeline.asked(s, 3, 1);
+        Film f = new Film("Foo", "", "", "", List.of(), List.of(), "", s, "", List.of(), "", List.of());
+        assert Timeline.keys(f).split(",").length == Timeline.KEYS : "asked() counts as keys() does";
+        int[] next = {1, 1};
+        assert Timeline.hidden(s, next, 2, 400, null) && !Timeline.hidden(s, next, 2, 401, null);
     }
 
     // A point's state: watched from 90 % (Lampa stops resuming there), being watched past its first 10 s.

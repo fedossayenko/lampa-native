@@ -114,8 +114,9 @@ final class Episodes extends Main.Part {
     }
 
     // upTo: the marks only, so once here and again on remark(), not on each season focused (~2 keys an episode).
+    // Marks not known (/timeline failed, or not answered yet): nothing hidden.
     private int[] upNext() {
-        return Timeline.upNext(f.episodes(), (s, e) -> m.marks.get(Timeline.key(f, s, e)));
+        return !m.marksOf.contains(Timeline.original(f)) ? null : Timeline.upNext(f.episodes(), (s, e) -> m.marks.get(Timeline.key(f, s, e)));
     }
 
     private void subLine() {
@@ -176,7 +177,7 @@ final class Episodes extends Main.Part {
         Runnable set = () -> { // now, and again by remark(): /season came, or the marks
             Film.Episode a = about.stream().filter(x -> x.number() == episode).findFirst().orElse(null);
             Timeline.Point p = m.marks.get(Timeline.key(f, s.number(), episode));
-            boolean hide = Timeline.hidden(upTo, s.number(), episode, p);
+            boolean hide = Timeline.hidden(f.episodes(), upTo, s.number(), episode, p);
             name.setText(Film.title(episode, hide ? null : a));
             SpannableStringBuilder d = new SpannableStringBuilder(a != null && a.runtime() > 0 ? a.runtime() + "m" : "");
             String airs = a == null ? "" : Film.airs(a.airDate(), LocalDate.now()); // not out yet: when it is
@@ -192,14 +193,16 @@ final class Episodes extends Main.Part {
             }
             line.setText(d);
             plot.setText(hide ? "Not watched yet" : a == null ? "" : a.overview());
-            if (!hide && a != null && !a.still().isEmpty() && still.getTag() == null) still.setTag(Main.STILL + a.still());
+            if (hide) { // shown before (the marks went back): its still goes, and a load under way is dropped (Posters)
+                still.setTag(null);
+                still.setImageDrawable(m.empty);
+            } else if (a != null && !a.still().isEmpty() && still.getTag() == null) still.setTag(Main.STILL + a.still());
             int in = Timeline.state(p) == Timeline.State.WATCHING ? p.percent() : 0; // the design's bar on the still
             if (in != still.percent) {
                 still.percent = in;
                 // software drawing baked the old bar into the picture: load it again (a 300 px still)
                 if (m.soft && still.getDrawable() != m.empty) still.setImageDrawable(m.empty);
                 still.invalidate();
-                if (m.soft) m.ui.post(m.pix::updateWindow);
             }
         };
         set.run();
