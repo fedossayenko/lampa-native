@@ -1285,7 +1285,7 @@ const RECAP_JOINS = new Set(['of', 'the', 'and', 'for', 'de']); // inside a name
 const singulars = (w) => {
   if (w.length <= 3 || !/[^s]s$/.test(w)) return [w];
   const out = [w, w.slice(0, -1)];
-  if (/es$/.test(w)) out.push(w.slice(0, -2));
+  if (/(?:[sxzo]|ch|sh)es$/.test(w)) out.push(w.slice(0, -2)); // witches, bosses, heroes; not Jones -> "jon"
   if (/ies$/.test(w) && w.length > 4) out.push(`${w.slice(0, -3)}y`);
   return out;
 };
@@ -1335,10 +1335,13 @@ function unsourced(text, source) {
       && (phrases ??= new Set(split(source).flatMap((s) => recapInitials(s)).map((r) => r.initials))).has(w));
   const opener = (w) => RECAP_OPENERS.has(w.toLowerCase()) || (w.length >= 6 && stems.has(w.slice(0, 5).toLowerCase()));
   return split(text).flatMap((s) => {
-    const spelt = acronyms.size
-      ? new Set(recapInitials(s, false).filter((r) => acronyms.has(r.initials)).flatMap((r) => r.at)) : new Set();
-    return s.filter((w, i) => w.length > 1 && capital(w) && !((i === 0 || (s[i - 1] === '.' && s[i - 2] === 'St')) && opener(w)) && !sourced(w) && !spelt.has(i)
-      && !titled(s, i));
+    // an opener's capital is the sentence's, not a name's: no initial of a spelt acronym ("Then Victor Adams" isn't TVA)
+    const spelt = new Set(recapInitials(s, false).filter((r) => acronyms.has(r.initials)
+      && !(r.at[0] === 0 && RECAP_OPENERS.has(s[0].toLowerCase()))).flatMap((r) => r.at));
+    return s.filter((w, i) => {
+      const first = i === 0 || (s[i - 1] === '.' && s[i - 2] === 'St');
+      return w.length > 1 && capital(w) && !(first && opener(w)) && !sourced(w) && !spelt.has(i) && !titled(s, i);
+    });
   });
 }
 

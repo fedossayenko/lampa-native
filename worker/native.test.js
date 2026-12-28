@@ -4975,13 +4975,14 @@ test('recap: redirects, a parenthesised article\'s list of episodes, the source 
 // source word mid-sentence (Maria for Marian), an acronym from chance initials ("FBI" for "finds brutal intruders"),
 // a name after "Dr." (no sentence end there), names spelling a 2-letter acronym ("Emily Rose" for "ER") or split by a
 // comma or an "and" the source doesn't have ("Thor, Vision and Alfred" for "TVA"), a place after a title opening the
-// sentence ("Father from Boston").
+// sentence ("Father from Boston"), a name made of a plural's letters ("Jon" for "Jones"), an opener's capital in a spelt
+// acronym ("Then Victor Adams" for "TVA").
 test('recap: plurals, possessives, epithets, common nouns and acronyms are no made-up names; new names still are', async () => {
   const ep = (n, sum) => `{{Episode list\n |EpisodeNumber2 = ${n}\n |ShortSummary = ${sum}\n}}`;
   const page = `== Season 1 ==\n${ep(1, 'Loki escapes the Time-Keepers and the void. The TVA arrests him, and he joins the Bureau '
     + 'of Lost Time with Marian, Martin and Carol. Ana is rushed to the ER. Cleon determines to win a victory. '
     + 'Ana finds Bo in an investigation. The Time Variance Authority watches. Bo finds brutal intruders. Valkyries hunt '
-    + 'the witches of the Salt and Sand Society. The CIA watches Elm St and Bo.')}`;
+    + 'the witches of the Salt and Sand Society. The CIA watches Elm St and Bo. Jones calls.')}`;
   globalThis.fetch = async (url) => {
     const u = new URL(url);
     if (u.pathname === '/3/tv/7') return Response.json({ name: 'Show', first_air_date: '2021-01-01', number_of_seasons: 1, external_ids: { wikidata_id: 'Q7' } });
@@ -5014,7 +5015,7 @@ test('recap: plurals, possessives, epithets, common nouns and acronyms are no ma
     ['Emily Rose kills Bo.', 'Emily, Rose'], ['Thor, Vision and Alfred arrive.', 'Thor, Vision, Alfred'],
     ['Thor Vision and Alfred arrive.', 'Thor, Vision, Alfred'], ['Father from Boston waits.', 'Boston'],
     ['Ana and the FBI wait.', 'FBI'], ['The Witchers wait.', 'Witchers'],
-    ['Ana reaches Elm St. Zed waits.', 'Zed']]) {
+    ['Ana reaches Elm St. Zed waits.', 'Zed'], ['Jon waits for Ana.', 'Jon'], ['Then Victor Adams arrives.', 'Victor, Adams']]) {
     assert.equal((await ask(made)).status, 502, made);
     assert.equal(e.AI.calls[1].messages[0].content.split('leave them out: ')[1], `${left}.`, made);
   }
