@@ -685,6 +685,46 @@ shaping; custom-drawn rows would only save Java heap, which is 3–6 MB (log row
       free-form way, not a 500; the pool's models end by what is left of the theme's 26 s (`askModel`'s `until`); the
       curator reads only the grade fields it needs from D1 (`gradeFields`), not 465 whole cards an hour; a curated row
       takes its picks only once it reaches 4; `inBecause` gone (one row); `extra` split once.
+15. **Plays that fail, after the research of 2026-12-28** (docs of the research repo, items 1, 4, 7, 8), built 2026-12-28, not
+    yet on a stick; needs `worker/setup.sh` (play_log's new columns, the `discs` table) and the DDD fork's play-error build.
+    - **The play log says how a play ended and what it played.** DDD's answer had only completion/limit/user, even after
+      its own error, and with no duration `Playing.saved()` returned null and nothing was posted: a failed start looked
+      like a quick Back ("0/0m null", The Duchess 12-23). The fork now answers `end_by` "error" with `error_code` and
+      `error_name` (`player.playerError` at close). The app posts every answer: with no point to save, a log-only entry
+      (`{hash, log: true, end…}`: no resume point, a 0 would win as the newest), and with each answer the audio track DDD
+      played, the `audio_lang` asked (kept in the "playing" file), the subtitles, the speed. Worker: play_log's `audio`,
+      `lang`, `sub`, `speed`, `error` (setup.sh's ALTERs), in `GET /plays`; a playlist's next episode ends the play before
+      it with `end_by` "next", so null means no answer came. Review 1: one UPDATE for points and log-only answers
+      (COALESCE over the point's columns), so a later episode that fails to start gets its row too, and a report moves a
+      row only while it is its card's newest play (yesterday's E2 isn't today's).
+    - **Files the stick won't play.** A file name ending .m2ts/.mts (Blu-ray's BDAV, which Media3 doesn't read: DDD's own
+      comment), .vob or .iso is a Disc; not .ts (plain MPEG-TS plays). The Duchess's "BDRemux 1080p" has no file name in
+      Torrentio's answer (checked 12-28), so the name can't tell: `/play` sees TorBox's `00001.m2ts`, answers 422 "a disc's
+      stream: pick another" at once (four tries before) and keeps the hash (`discs`, audio.sql): its rows are a Disc from
+      then on (only when nothing else in the torrent plays: a pack's .mkv titles keep their rows, Review 2), and the page's ▶ Play
+      drops that pick (`Playback.discs`, `Sources.refused`). Review 3: refusals are kept by torrent and file
+      (`Sources.refusal`), and the automatic picks pass them over (`Sources.best`, `Kids.find`, the ≡ sheet), so a refused
+      .m2ts title in a pack the worker keeps isn't picked on every press; a sample.mkv beside a disc's .m2ts doesn't
+      count as something that plays. A log-only answer doesn't read /mine again (no point changed). Review 4: a sample is
+      one by its whole path (a Sample/ folder; `isSample`, shared with linkIn); a torrent with no video Play knows but a
+      disc's files (a DVD's .vob, an .iso) gets the same 422 and `discs` row, not "No video in it.", and no link is asked
+      for a disc; Continue's autoplay and Coming up's "Cached" pass refusals over; Kids' Play drops a second OK before its
+      search. A release naming a
+      stereo layout gets a "3D" badge, last and never picked (`Sources.plays`, the worker's `unplayable` for Kids):
+      HSBS, HOU, Half-SBS, halfOU, BD3D, стереопара, 3D-Video alone; the ambiguous SBS, OU, side by side, over under only
+      with a 3D/3Д within 40 characters (Review 1: "Side by Side" 2012, Korea's SBS, "TOUT OU RIEN"). "3D" alone doesn't
+      count ("Step Up 3D", "Кот Гром … в 3Д"'s 2D release). The House of Magic's two 3D releases (OverUnder, halfOU) are 3D.
+    - **Resume near the end.** Shang-Chi 12-27: Back at 7310 of 7941 s (92 %), then Play started it over (≥ 90 % is Watched,
+      as Lampa) and it was scrubbed to the end. A film played to 90 % or more within two days, with a minute or more left
+      after its point (`Timeline.nearEnd`; the point's `updated` is now kept), shows Continue as "Resume at 2:01:50" (its
+      last source, from that point; `&from=` keeps the play log's start right) and Watch beside it as "Start over".
+      A film DDD played to its very end has nothing after its point and isn't offered. Kids mode too (Review 2: a child
+      after the credits): its points keep `updated` ("600 5400 11 <ms>"), and Resume starts there (`Kids.startMs`).
+    - **A second OK right after DDD starts is dropped** (`Timeline.secondPress`, 2 s). The Grinch 12-26: two Play rows
+      1.7 s apart, DDD's reports all on the second: `m.asking` ends with the link, and until DDD's window covers ours a
+      second press asks for another link (and a second row, which took the first one's reports). Loki S1E1 12-25 was not
+      one (5.7 s after an answer).
+    - Not done: stall reporting (item 5) needs counting in DDD's buffering, not a small change.
 
 ## Needs from you
 

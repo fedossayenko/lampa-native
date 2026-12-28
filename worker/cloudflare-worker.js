@@ -1312,7 +1312,11 @@ const UNIT = { K: 1e3, M: 1e6, G: 1e9, T: 1e12 };
 const RIP = /(\bb|blu-?ray|dcp|web|bd|br|dvd|hd|tv|cam|ts|sat|dvb|vhs|ppv|dl|ld)[ ._-]?rip\b/i; // UHDRip, BRip, BluRayRip
 const WEB = /\bweb[ ._-]?dl\b|\b\d{3,4}p[ ._-]web\b|\bweb[ ._-]\d{3,4}p\b/i;
 const DISC = /blu-?ray[ ._-]?disc|full[ ._-]?blu-?ray|complete[ ._-]+(uhd[ ._-]+)?blu-?ray|\bbdmv\b|\bbd(25|50|66|100)\b|\.iso\b/i;
-const isDisc = (text, bytes, filename) => !/\.(mkv|mp4|avi|webm|mov)$/i.test(filename || '') && (DISC.test(text)
+// A disc's own stream files: Blu-ray's .m2ts (AVCHD's .mts), a DVD's .vob, an image. Media3 doesn't read BDAV's
+// 192-byte packets (DDD's own words: "Blu-ray .m2ts", PlayerFragment), so The Duchess's "BDRemux" (a lone 00001.m2ts,
+// 2026-12-23: no duration, four tries) didn't play. Not .ts: a plain MPEG-TS plays (Media3's TsExtractor).
+const DISC_FILE = /\.(m2ts|mts|vob|iso)$/i;
+const isDisc = (text, bytes, filename) => DISC_FILE.test(filename || '') || !/\.(mkv|mp4|avi|webm|mov)$/i.test(filename || '') && (DISC.test(text)
   || (bytes >= 15e9 && /\bblu-?ray\b/i.test(text) && /\b(avc|hevc|vc-?1|mpeg-?2)\b/i.test(text)
     && !/remux|x26[45]/i.test(text) && !WEB.test(text) && !RIP.test(text)));
 // Cinema masters don't play on the stick either: a DCP (JPEG 2000) or a ProRes .mov (Zootopia 2's 182.3 GB "DCP,
@@ -1328,7 +1332,20 @@ const isCinema = (text, bytes, filename = '') => !/\.(mkv|mp4|avi|webm)$/i.test(
   && (CINEMA.test(text) || (/\bdcp\b/i.test(text) && (bytes >= 30e9 || !bytes) && !ENCODED.test(text) && !WEB.test(text) && !RIP.test(text)
     && !/\b\d{3,4}p\b/i.test(text)) // a master says 2K/4K, an encode 1080p/2160p
     || (/\.(mov|mxf)$/i.test(filename) && /\bdci\b/i.test(text)));
-const unplayable = (text, bytes, filename) => isCinema(text, bytes, filename) || isDisc(text, bytes, filename);
+// 3D releases: both eyes in one frame (over-under, side by side), which a 2D screen shows squashed and doubled (The House
+// of Magic, 2026-12-13: two of them dropped in seconds). A stereo layout named: alone when nothing else is called so
+// (HSBS, HOU, Half-SBS, halfOU, BD3D, стереопара, 3D-Video, anaglyph); the ambiguous ones only with a 3D/3Д within
+// STEREO_NEAR characters, as "Side by Side" (a 2012 documentary), "Over Under", SBS (Korea's and Australia's channels) and
+// OU (French "or", "TOUT OU RIEN") are names too. "3D" alone is also a title's ("Step Up 3D", "Кот Гром … в 3Д" has a 2D
+// release too). Short tags only in capitals.
+const STEREO = /\bhalf[ ._-]?(ou|sbs)\b|\bfull[ ._-]?(ou|sbs)\b|стереопар|\b3d[ ._-]video\b|\bbd3d\b|anaglyph|анаглиф/i;
+const STEREO_TAG = /\bH(SBS|OU)\b/;
+const STEREO_MAYBE = [/side[ ._-]?by[ ._-]?side|over[ ._-]?under/gi, /\b(SBS|OU)\b/g];
+const STEREO_NEAR = 40;
+const THREE_D = /(?<![a-z0-9])3[dд](?![a-zа-я0-9])/i;
+const is3D = (text) => STEREO.test(text) || STEREO_TAG.test(text) || STEREO_MAYBE.some((re) => [...text.matchAll(re)]
+  .some((m) => THREE_D.test(text.slice(Math.max(0, m.index - STEREO_NEAR), m.index + m[0].length + STEREO_NEAR))));
+const unplayable = (text, bytes, filename) => isCinema(text, bytes, filename) || isDisc(text, bytes, filename) || is3D(text);
 
 // Torrentio marks audio languages with country flags (🇬🇧 for English); no flags = an English release.
 function languagesOf(line) {
@@ -1610,8 +1627,10 @@ async function sources(request, env, ctx, kind, imdb, season, episode) {
     const bytes = sizeBytes(size);
     const release = `${lines[0]} ${filename || ''}`; // not st.name: Torrentio's label ("1440p" for a 2K master)
     const cinema = isCinema(release, bytes, filename);
-    const disc = cinema || isDisc(release, bytes, filename); // sorted last: neither plays
-    const badges = [cinema ? 'Cinema' : disc ? 'Disc' : null, ...BADGES.map((group) => group.find(([, re]) => re.test(text))?.[0])]
+    const whole = !cinema && isDisc(release, bytes, filename);
+    const stereo = !cinema && !whole && is3D(release);
+    const disc = cinema || whole || stereo; // sorted last: none of them plays here
+    const badges = [cinema ? 'Cinema' : whole ? 'Disc' : stereo ? '3D' : null, ...BADGES.map((group) => group.find(([, re]) => re.test(text))?.[0])]
       .filter(Boolean);
     all.push({
       bytes,
@@ -1625,8 +1644,14 @@ async function sources(request, env, ctx, kind, imdb, season, episode) {
   // MaxVol that day (~0.7-2 s) isn't waited for past 300 ms, it goes on (waitUntil) and the next list carries it
   const mv = env.DB ? maxvolOf(env, imdb).catch(() => ({})) : Promise.resolve({});
   if (ctx) ctx.waitUntil(mv);
-  const [audioOf, maxvol] = await Promise.all([audioKnown(env, all.map(({ row }) => row[0])),
-    Promise.race([mv, new Promise((done) => setTimeout(() => done({}), 300))])]);
+  const [audioOf, maxvol, discs] = await Promise.all([audioKnown(env, all.map(({ row }) => row[0])),
+    Promise.race([mv, new Promise((done) => setTimeout(() => done({}), 300))]), discsKnown(env, all.map(({ row }) => row[0]))]);
+  // a disc only Play could tell (its name didn't): last and badged from then on
+  for (const r of all) {
+    if (r.disc || !discs.has(r.row[0])) continue;
+    r.disc = true;
+    r.row[3] = ['Disc', ...r.row[3]];
+  }
   // read first; a file that couldn't be read ([]) leaves MaxVol's
   for (const { row, named } of all) {
     row[7] = heardLanguages(audioOf.get(row[0])?.length ? audioOf.get(row[0]) : maxvol[row[0]], row[7]);
@@ -1737,12 +1762,16 @@ async function torboxLink(env, hash, fileIdx, name, mine) {
   }
 }
 
+// A sample clip (".../Sample/movie-grp.mkv", "sample.mkv"): never the film; on the whole path, a Sample/ folder too
+const isSample = (f) => /\bsample\b/i.test(String(f.name || ''));
+const DISC_STREAM = 'It\'s a Blu-ray or DVD disc\'s stream: the TV can\'t play it. Pick another release.';
+
 async function linkIn(env, id, fileIdx, name) {
   const t = (await torboxApi(env, `mylist?id=${id}&bypass_cache=true`))?.data;
   if (!t) return { id, error: 'TorBox lost it.', status: 502 }; // id: an add of ours still leaves at night
   if (!t.download_present) return { id, progress: Math.round((t.progress || 0) * 100) };
   const files = t.files || [];
-  const videos = files.filter((f) => VIDEO.test(f.name) && !/\bsample\b/i.test(f.name));
+  const videos = files.filter((f) => VIDEO.test(f.name) && !isSample(f));
   // a pack row of zamunda.life's names its episode (" · S01E05"): that file, or a release's only video
   const tag = String(name).match(/ · S(\d+)E(\d+)$/);
   // its episode, or a file of two that holds it (Avatar's Bulgarian pack: "S03E09-E10": from the 9th)
@@ -1757,6 +1786,10 @@ async function linkIn(env, id, fileIdx, name) {
     || (tag ? videos.find(holdsIt)
       || (videos.length === 1 ? videos[0] : null)
       : videos.sort((a, b) => b.size - a.size)[0]);
+  // a disc's stream picked, or no video but a disc's files (a DVD's .vob, an .iso, AVCHD's .mts: not in VIDEO): 422, with
+  // the files (play keeps the hash when none of them plays), no link asked
+  const disc = file ? DISC_FILE.test(String(file.name)) : !tag && files.some((f) => DISC_FILE.test(String(f.name)));
+  if (disc) return { id, files, file, disc, error: DISC_STREAM, status: 422 };
   if (!file) return { id, error: tag ? `No S${tag[1]}E${tag[2]} in this release.` : 'No video in it.', status: 404 };
   // requestdl takes the key as a parameter (it is built for browser redirects); server to server only
   const dl = await torboxApi(env, `requestdl?token=${encodeURIComponent(env.TORBOX_API_KEY)}&torrent_id=${id}&file_id=${file.id}`);
@@ -1790,6 +1823,13 @@ async function play(request, env, ctx, hash) {
   try {
     const got = await torboxLink(env, hash, Number(q.get('file') ?? -1), q.get('name') || '');
     await played;
+    // A disc's stream (a "BDRemux" that is a lone 00001.m2ts: its name never said, Torrentio gives no file name; a DVD's
+    // .vob): told now, not after DDD fails on it. Kept, so its list shows it as a Disc from then on, only when nothing
+    // in the torrent plays: a pack with .mkv titles beside an .m2ts one (or extra) keeps its rows; a sample doesn't
+    // count (linkIn never picks one either)
+    if (got.disc && !got.files.some((x) => VIDEO.test(String(x.name)) && !DISC_FILE.test(String(x.name)) && !isSample(x))) {
+      await env.DB?.prepare('INSERT OR REPLACE INTO discs (hash, t) VALUES (?, ?)').bind(hash, Date.now()).run().catch(() => {});
+    }
     if (got.error) return corsError(request, got.error, got.status);
     if (got.progress !== undefined) {
       return new Response(JSON.stringify({ progress: got.progress }), {
@@ -1805,7 +1845,9 @@ async function play(request, env, ctx, hash) {
         : rememberAudio(env, hash, got.link, true));
     }
     const point = await resume;
-    const row = env.DB && !kids && playRow(q, hash, got, point.time > 10 && point.percent < 90 ? point.time : 0); // DDD's start (Timeline.startMs)
+    // DDD's start: the point as Timeline.startMs reads it, or the app's own (&from=<s>: Resume at … near the end)
+    const from = /^\d{1,6}$/.test(q.get('from') || '') ? Number(q.get('from')) : null;
+    const row = env.DB && !kids && playRow(q, hash, got, from ?? (point.time > 10 && point.percent < 90 ? point.time : 0));
     const logged = row ? env.DB.prepare(`INSERT INTO play_log (t, tl, card, title, season, episode, hash, release, file, start)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(...row).run().catch(() => {}) : null; // no log beats no film
     const playlist = q.has('series')
@@ -1987,6 +2029,18 @@ async function rememberAudio(env, hash, link, once = false) {
   } catch (e) {
     console.log('audio', hash, String(e));
     return null;
+  }
+}
+
+// The rows Play found to be a disc's stream (play): their hashes (none without the table).
+async function discsKnown(env, hashes) {
+  if (!env.DB || !hashes.length) return new Set();
+  try {
+    const { results } = await env.DB.prepare('SELECT hash FROM discs WHERE hash IN (SELECT value FROM json_each(?))')
+      .bind(JSON.stringify(hashes)).all();
+    return new Set(results.map((r) => r.hash));
+  } catch {
+    return new Set(); // no table yet (audio.sql not applied)
   }
 }
 
@@ -2591,18 +2645,24 @@ async function timeline(request, env) {
     return new Response(JSON.stringify({ timelines }), { headers: json });
   }
   const list = (await request.json().catch(() => ({}))).timelines;
-  const ok = (t) => /^\d{1,10}$/.test(String(t?.hash)) && ['time', 'duration', 'percent'].every((k) => Number.isFinite(t[k]))
-    && (t.updated === undefined || Number.isFinite(t.updated));
+  const stick = isStick(request, env);
+  // the stick's {hash, log: true, end…}: a play that never had a point (DDD failed to start it, no duration): how it
+  // ended goes into the play log, and no resume point is saved (a 0 would win as the newest)
+  const logOnly = (t) => stick && t?.log === true;
+  const ok = (t) => /^\d{1,10}$/.test(String(t?.hash)) && (logOnly(t)
+    || ['time', 'duration', 'percent'].every((k) => Number.isFinite(t[k])) && (t.updated === undefined || Number.isFinite(t.updated)));
   if (!Array.isArray(list) || list.length > 2000 || !list.every(ok)) return corsError(request, 'Bad timeline.', 400);
   const now = Date.now();
   const int = (v) => (Number.isInteger(v) && v > 0 ? v : null);
-  const rows = list.map((t) => ({
+  const point = (t) => ({
     hash: String(t.hash), time: Math.round(t.time), duration: Math.round(t.duration), percent: Math.round(t.percent),
     updated: Math.round(t.updated ?? now), card: /^(movie|tv)_\d+$/.test(t.card) ? t.card : null,
     season: int(t.season), episode: int(t.episode),
-  }));
-  // One query for any number of points (D1's free plan allows 50 queries per request): the rows as one JSON.
-  await env.DB.prepare(`INSERT INTO timeline (hash, time, duration, percent, updated, card, season, episode)
+  });
+  const rows = list.filter((t) => !logOnly(t)).map(point);
+  // One query for any number of points (D1's free plan allows 50 queries per request): the rows as one JSON; none (only
+  // log-only answers): no query
+  if (rows.length) await env.DB.prepare(`INSERT INTO timeline (hash, time, duration, percent, updated, card, season, episode)
     SELECT value->>'hash', value->>'time', value->>'duration', value->>'percent', value->>'updated', value->>'card',
       value->>'season', value->>'episode' FROM json_each(?) WHERE true
     ON CONFLICT (hash) DO UPDATE SET time = excluded.time, duration = excluded.duration, percent = excluded.percent,
@@ -2610,33 +2670,59 @@ async function timeline(request, env) {
       episode = COALESCE(excluded.episode, episode)
     WHERE excluded.updated > timeline.updated`).bind(JSON.stringify(rows)).run();
   // The stick's reports move its plays on (the play log): Lampa's points are only resume points
-  if (isStick(request, env)) {
-    const end = (t) => (/^[a-z_]{1,16}$/.test(t.end || '') ? t.end : null);
-    for (const [i, r] of rows.slice(0, PLAY_LOG_POINTS).entries()) await logReport(env, r, end(list[i]), now).catch(() => {});
+  if (stick) {
+    for (const t of list.slice(0, PLAY_LOG_POINTS)) {
+      const r = logOnly(t) ? { ...point(t), time: null, duration: null, percent: null, updated: null } : point(t);
+      await logReport(env, r, playEnd(t), now).catch(() => {});
+    }
   }
   return new Response(null, { status: 204, headers: corsHeaders(request) });
 }
 
+// How a play ended, from the stick's answer (null each: not said): DDD's end_by ("completion", "user", "limit", "error"),
+// the audio track it played (DDD's audio_track: "Dub|ru|audio/ac3|6"), the languages asked (audio_lang "ru,uk"), the
+// subtitles (subtitle_track, "off"), the speed, and DDD's error (its PlaybackException's code name).
+const playEnd = (t) => {
+  const text = (v, max) => (typeof v === 'string' && v && v.length <= max && !/[\u0000-\u001f]/.test(v) ? v : null);
+  return [/^[a-z_]{1,16}$/.test(t.end || '') ? t.end : null, text(t.audio, 200), /^[a-z,-]{1,40}$/.test(t.lang || '') ? t.lang : null,
+    text(t.sub, 200), Number.isFinite(t.speed) && t.speed > 0 && t.speed <= 16 ? t.speed : null,
+    /^[A-Za-z0-9_ ]{1,80}$/.test(t.error || '') ? t.error : null];
+};
+const PLAY_END = 'end_by = COALESCE(?, end_by), audio = COALESCE(?, audio), lang = COALESCE(?, lang), sub = COALESCE(?, sub), '
+  + 'speed = COALESCE(?, speed), error = COALESCE(?, error)';
+
 // A report of DDD's (a point of the stick's) on the play it belongs to: the newest row of that key started within
 // PLAY_LOG_WINDOW. None and a card: a playlist's next episode (DDD went on by itself), a row of its own with the
-// release of the card's newest play (Play only started the first). end: DDD's end_by, its answer when it closed.
+// release of the card's newest play (Play only started the first), and that play's end_by "next" (it had no answer:
+// DDD went on, not "none came"). end: playEnd's, with its answer when it closed. r's time, duration, percent, updated
+// null: no point (a log-only answer: a start that failed), the row's stay. Only a row that is still its card's newest
+// play: a later episode played yesterday too gets a row of its own, not yesterday's.
 const PLAY_LOG_WINDOW = 12 * 3600e3;
 const PLAY_LOG_POINTS = 5; // the stick sends one a report
 async function logReport(env, r, end, now) {
   const since = now - PLAY_LOG_WINDOW;
-  const update = () => env.DB.prepare(`UPDATE play_log SET time = ?, duration = ?, percent = ?, updated = ?,
-      card = COALESCE(card, ?), season = COALESCE(season, ?), episode = COALESCE(episode, ?), end_by = COALESCE(?, end_by)
-    WHERE id = (SELECT id FROM play_log WHERE tl = ? AND t > ? ORDER BY t DESC LIMIT 1)`)
-    .bind(r.time, r.duration, r.percent, r.updated, r.card, r.season, r.episode, end, r.hash, since).run();
+  const update = () => env.DB.prepare(`UPDATE play_log SET time = COALESCE(?, time), duration = COALESCE(?, duration),
+      percent = COALESCE(?, percent), updated = COALESCE(?, updated),
+      card = COALESCE(card, ?), season = COALESCE(season, ?), episode = COALESCE(episode, ?), ${PLAY_END}
+    WHERE id = (SELECT id FROM play_log WHERE tl = ? AND t > ? ORDER BY t DESC, id DESC LIMIT 1)
+      AND (card IS NULL OR id = (SELECT p.id FROM play_log p WHERE p.card = play_log.card AND p.t > ?
+        ORDER BY p.t DESC, p.id DESC LIMIT 1))`)
+    .bind(r.time, r.duration, r.percent, r.updated, r.card, r.season, r.episode, ...end, r.hash, since, since).run();
   if ((await update()).meta?.changes !== 0 || !r.card) return; // a report a play: one statement
+  if (r.season) {
+    await env.DB.prepare(`UPDATE play_log SET end_by = 'next'
+      WHERE id = (SELECT id FROM play_log WHERE card = ? AND t > ? AND tl <> ? ORDER BY t DESC, id DESC LIMIT 1)
+        AND end_by IS NULL`)
+      .bind(r.card, since, r.hash).run();
+  }
   await env.DB.prepare(`INSERT INTO play_log (t, tl, card, title, season, episode, hash, release, start)
-    SELECT ?, ?, card, title, ?, ?, hash, release, 0 FROM play_log WHERE card = ? AND t > ? ORDER BY t DESC LIMIT 1`)
+    SELECT ?, ?, card, title, ?, ?, hash, release, 0 FROM play_log WHERE card = ? AND t > ? ORDER BY t DESC, id DESC LIMIT 1`)
     .bind(now, r.hash, r.season, r.episode, r.card, since).run();
   await update();
 }
 
 // GET /plays?n=50 (the stick's token) -> {plays: [{t, tl, card, title, season, episode, hash, release, file, start, time,
-// duration, percent, updated, end_by}, ...]}: the play log, newest first (n: 1-500), for reading why plays stop early.
+// duration, percent, updated, end_by, audio, lang, sub, speed, error}, ...]}: the play log, newest first (n: 1-500), for reading why plays stop early.
 // Not the app's (its fields may be null).
 async function playsPage(request, env) {
   if (!isStick(request, env)) return corsError(request, 'Forbidden.', 403);

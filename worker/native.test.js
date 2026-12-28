@@ -627,6 +627,46 @@ test('masters and discs: a rip or a WEB-DL from a DCP plays; "Trip" is a title; 
   }
 });
 
+// A disc's stream file (.m2ts, .mts, .vob, .iso: Media3 reads none) is a Disc whatever the name; a 3D release (a stereo
+// layout named) is last, badged "3D". Real names from The Duchess's and The House of Magic's lists (2026-12).
+test('disc files and 3D: an .m2ts or a .vob is a Disc, a .ts isn\'t; halfOU/HSBS are "3D", OU/SBS/side by side only beside a 3D, "3D" in a title alone isn\'t', async () => {
+  const row = (title, filename, i) => ({ name: 'Torrentio\n1080p', title: `${title}\n👤 1 💾 ${30 - i} GB ⚙️ x`,
+    infoHash: hash(200 + i), behaviorHints: { filename } });
+  const cases = [
+    ['Герцогиня / The Duchess [2008 BDRemux 1080p]', '00001.m2ts', 'Disc'],
+    ['Movie.2010.AVCHD.1080i', 'STREAM/00000.MTS', 'Disc'],
+    ['Movie.1999.DVD5', 'VTS_01_1.VOB', 'Disc'],
+    ['Movie.2023.1080p.HDTV.ts', 'Movie.2023.1080p.HDTV.ts', undefined], // a plain MPEG-TS plays
+    ['Movie.2023.Parts.1080p', 'Movie.2023.Parts.1080p.mkv', undefined], // "ts" inside a name
+    ['Кот Гром и заколдованный дом в 3Д / The House of Magic 3D [2013, BDRip, 1080p] OverUnder / Вертикальная стереопара',
+      'TheHouseOfMagic.Rip by SeRoGa00.mkv', '3D'],
+    ['Кот Гром и заколдованный дом / The House of Magic (2013) BDRip 1080p от Ash61 | 3D-Video | halfOU | Лицензия',
+      'TheHouseOfMagic(2013)3D-halfOU(Ash61)R5.mkv', '3D'],
+    ['Avatar.2009.1080p.3D.HSBS.BluRay.x264', undefined, '3D'],
+    ['Gravity.2013.3D.1080p.BluRay.Half-SBS.DTS.x264', undefined, '3D'],
+    ['Кот Гром и заколдованный дом / The House of Magic (2013) BDRip 1080p от Leonardo and Scarabey | Лицензия',
+      'The House of Magic.2013.1080p.BluRay.x264-LEONARDO_[scarabey.org].mkv', undefined],
+    ['Step.Up.3D.2010.1080p.BluRay.x264-GRP', 'Step.Up.3D.2010.1080p.BluRay.x264-GRP.mkv', undefined], // the title's 3D
+    ['Tout ou rien (2020) 1080p WEB-DL', 'Tout.ou.rien.2020.1080p.mkv', undefined], // French "or"
+    // the ambiguous layouts: only with a 3D beside them
+    ['TOUT OU RIEN (2020) 1080p WEB-DL', undefined, undefined],
+    ['Side by Side (2012) 1080p WEB-DL', 'Side.by.Side.2012.1080p.WEB-DL.mkv', undefined], // a documentary
+    ['Show.S01E01.1080p.SBS.WEB-DL', 'Show.S01E01.1080p.SBS.WEB-DL.mkv', undefined], // Korea's SBS
+    ['Movie.2012.3D.SBS.1080p.BluRay.x264', undefined, '3D'],
+    ['Фильм / Movie (2012) 3Д Over-Under 1080p', undefined, '3D'],
+  ];
+  for (const [i, [title, filename, badge]] of cases.entries()) {
+    tmdbAnswers({ '/stream/movie/tt1.json': { streams: [row(title, filename, i)] } });
+    const [r] = (await (await streams('movie/tt1', env)).json()).streams;
+    assert.equal(['Disc', '3D'].includes(r[3][0]) ? r[3][0] : undefined, badge, title);
+  }
+  tmdbAnswers({ '/stream/movie/tt1.json': { streams: cases.map(([title, filename], i) => row(title, filename, i)) } });
+  const all = [...(await (await streams('movie/tt1', env)).json()).streams,
+    ...(await (await streams('movie/tt1?from=6', env)).json()).streams];
+  assert.deepEqual(all.map((r) => ['Disc', '3D'].includes(r[3][0])), [...Array(8).fill(false), ...Array(9).fill(true)],
+    'the ones that play first, whatever their size');
+});
+
 // Play: a TorBox link for one file of a torrent, for DDD. Only with the stick's token: the route adds torrents to
 // the TorBox account and hands out its download links.
 const playEnv = { ...streamsEnv, PLAY_TOKEN: 'stick-token' };
@@ -3623,7 +3663,8 @@ test('plays: Play logs the title, the release and its file; reports move it on; 
   const res = await worker.fetch(new Request(`https://w/play/${H}?file=1&name=Show.S01E02.mkv&tl=77&card=tv_5&title=Show&s=1&e=2`,
     { headers: stick }), e);
   assert.equal(res.status, 200);
-  const logged = () => e.DB.raw.prepare('SELECT * FROM play_log ORDER BY id').all().map(({ id, t, updated, ...r }) => r);
+  const logged = () => e.DB.raw.prepare('SELECT * FROM play_log ORDER BY id').all()
+    .map(({ id, t, updated, audio, lang, sub, speed, error, ...r }) => r); // what DDD played: its own test
   assert.deepEqual(logged(), [{ tl: '77', card: 'tv_5', title: 'Show', season: 1, episode: 2, hash: H,
     release: 'Show.S01.1080p.WEB-DL', file: 'Show.S01E02.mkv', start: 600, time: null, duration: null, percent: null, end_by: null }]);
   await postTimeline(e, [{ hash: '77', time: 900, duration: 3000, percent: 30, card: 'tv_5', season: 1, episode: 2 }]);
@@ -3655,6 +3696,10 @@ test('plays: a rewatch of a finished film starts at 0 (as DDD does), so its hour
   await worker.fetch(new Request(`https://w/play/${H}?file=1&tl=62&card=movie_156`, { headers: stick }), e);
   assert.deepEqual(e.DB.raw.prepare('SELECT tl, start FROM play_log ORDER BY tl').all().map((r) => [r.tl, r.start]),
     [['61', 0], ['62', 1000]]);
+  // Resume at … near the end (the app's &from=): DDD starts there, and so does the row
+  await postTimeline(e, [{ hash: '63', time: 7310, duration: 7941, percent: 92, card: 'movie_157' }]);
+  await worker.fetch(new Request(`https://w/play/${H}?file=1&tl=63&card=movie_157&from=7310`, { headers: stick }), e);
+  assert.equal(e.DB.raw.prepare("SELECT start FROM play_log WHERE tl = '63'").get().start, 7310);
 });
 
 test('plays: an older app (no card) gets its card from the first report; a probe or a link not ready logs nothing', async () => {
@@ -3668,6 +3713,114 @@ test('plays: an older app (no card) gets its card from the first report; a probe
   await postTimeline(e, [{ hash: '55', time: 700, duration: 7000, percent: 10, card: 'movie_155' }]);
   assert.deepEqual(e.DB.raw.prepare('SELECT tl, card, title, release, time FROM play_log').all().map((r) => ({ ...r })),
     [{ tl: '55', card: 'movie_155', title: null, release: null, time: 700 }]);
+});
+
+test('play: a release whose file is a disc\'s stream (a "BDRemux" that is a lone 00001.m2ts) is refused, and a Disc after', async () => {
+  const e = tlEnv();
+  const duchess = 'Герцогиня / The Duchess [2008 BDRemux 1080p]'; // Torrentio gives no file name: the name can't tell
+  torbox({ ...ready, 'mylist?id': { success: true, data: { ...pack, name: duchess,
+    files: [{ id: 0, name: 'The Duchess/00001.m2ts', short_name: '00001.m2ts', size: 3.4e10 }] } },
+  '/stream/movie/tt1.json': { streams: [{ name: 'Torrentio\n1080p', title: `${duchess}\n👤 3 💾 33.95 GB ⚙️ Rutracker`, infoHash: H },
+    { name: 'Torrentio\n720p', title: 'Герцогиня / The Duchess [2008 BDRip 720p]\n👤 4 💾 4.94 GB ⚙️ Rutracker', infoHash: hash(1),
+      behaviorHints: { filename: 'Gercoginja.2008.D.BDRip.720p.mkv' } }] } });
+  const before = (await (await streams('movie/tt1', { ...playEnv, DB: e.DB })).json()).streams;
+  assert.deepEqual(before.map((r) => [r[0], r[3][0]]), [[H, '1080p'], [hash(1), '720p']], 'biggest first: Play picked it');
+  const res = await worker.fetch(new Request(`https://w/play/${H}?file=-1&tl=5&card=movie_12&title=The%20Duchess`, { headers: stick }), e);
+  assert.equal(res.status, 422);
+  assert.match(await res.text(), /disc's stream: the TV can't play it/);
+  const after = (await (await streams('movie/tt1', { ...playEnv, DB: e.DB })).json()).streams;
+  assert.deepEqual(after.map((r) => [r[0], r[3][0]]), [[hash(1), '720p'], [H, 'Disc']], 'last, a Disc');
+});
+
+test('play: a disc torrent with a sample.mkv beside its .m2ts is still a Disc (a sample isn\'t a film)', async () => {
+  const e = tlEnv();
+  torbox({ ...ready, 'mylist?id': { success: true, data: { ...pack, name: 'Movie.2008.BDRemux.1080p',
+    files: [{ id: 0, name: 'Movie/BDMV/STREAM/00001.m2ts', short_name: '00001.m2ts', size: 3e10 },
+      { id: 1, name: 'Movie/sample.mkv', short_name: 'sample.mkv', size: 5e7 }] } } });
+  assert.equal((await worker.fetch(new Request(`https://w/play/${H}?file=-1&tl=7`, { headers: stick }), e)).status, 422);
+  assert.equal(e.DB.raw.prepare('SELECT COUNT(*) AS n FROM discs').get().n, 1);
+});
+
+test('play: a sample in a Sample/ folder doesn\'t count either; a DVD\'s .vob files (no video Play knows) are a Disc too', async () => {
+  const e = tlEnv();
+  const count = () => e.DB.raw.prepare('SELECT COUNT(*) AS n FROM discs').get().n;
+  torbox({ ...ready, 'mylist?id': { success: true, data: { ...pack, name: 'Movie.2008.BDRemux.1080p',
+    files: [{ id: 0, name: 'Movie/BDMV/STREAM/00001.m2ts', short_name: '00001.m2ts', size: 3e10 },
+      { id: 1, name: 'Movie/Sample/movie-grp.mkv', short_name: 'movie-grp.mkv', size: 5e7 }] } } });
+  assert.equal((await worker.fetch(new Request(`https://w/play/${H}?file=-1&tl=8`, { headers: stick }), e)).status, 422);
+  assert.equal(count(), 1, 'the Sample/ folder\'s .mkv isn\'t a film');
+  const dvd = 'cd'.repeat(20);
+  torbox({ ...ready, 'mylist?id': { success: true, data: { ...pack, name: 'Movie.1999.DVD9',
+    files: [{ id: 0, name: 'Movie/VIDEO_TS/VTS_01_1.VOB', short_name: 'VTS_01_1.VOB', size: 1e9 },
+      { id: 1, name: 'Movie/VIDEO_TS/VTS_01_2.VOB', short_name: 'VTS_01_2.VOB', size: 1e9 }] } } });
+  const res = await worker.fetch(new Request(`https://w/play/${dvd}?file=-1&tl=9`, { headers: stick }), e);
+  assert.equal(res.status, 422, 'not "No video in it.": the app keeps the refusal');
+  assert.match(await res.text(), /disc's stream/);
+  assert.equal(count(), 2);
+  assert.ok(!asked.some((u) => u.includes('requestdl')), 'no link asked for a disc');
+});
+
+test('play: an .m2ts title in a pack with .mkv titles is refused, but the pack\'s rows stay (no Disc)', async () => {
+  const e = tlEnv();
+  torbox({ ...ready, 'mylist?id': { success: true, data: { ...pack, name: 'Collection.2010-2014.1080p',
+    files: [{ id: 0, name: 'Collection/Film.One.2010/BDMV/STREAM/00001.m2ts', short_name: '00001.m2ts', size: 3e10 },
+      { id: 1, name: 'Collection/Film.Two.2014.1080p.mkv', short_name: 'Film.Two.2014.1080p.mkv', size: 8e9 }] } } });
+  const res = await worker.fetch(new Request(`https://w/play/${H}?file=0&name=00001.m2ts&tl=6`, { headers: stick }), e);
+  assert.equal(res.status, 422, 'that title still can\'t play');
+  assert.equal(e.DB.raw.prepare('SELECT COUNT(*) AS n FROM discs').get().n, 0, 'Film.Two plays: the torrent isn\'t a Disc');
+});
+
+test('plays: a failed start (no duration) logs how it ended and no point; the track played, the languages asked, subtitles, speed', async () => {
+  torbox(ready);
+  const e = tlEnv();
+  await postTimeline(e, [{ hash: '31', time: 900, duration: 7000, percent: 13, card: 'movie_9' }]); // an earlier point
+  await worker.fetch(new Request(`https://w/play/${H}?file=1&tl=31&card=movie_9&title=Film`, { headers: stick }), e);
+  assert.equal((await postTimeline(e, [{ hash: '31', log: true, card: 'movie_9', end: 'error', lang: 'ru,uk',
+    error: 'ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED' }])).status, 204);
+  const rows = () => e.DB.raw.prepare('SELECT time, end_by, audio, lang, sub, speed, error FROM play_log ORDER BY id').all()
+    .map((r) => ({ ...r }));
+  assert.deepEqual(rows(), [{ time: null, end_by: 'error', audio: null, lang: 'ru,uk', sub: null, speed: null,
+    error: 'ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED' }]);
+  const { timelines } = await (await getTimeline(e)).json();
+  assert.equal(timelines['31'].time, 900, 'the resume point stays');
+  // Lampa can't post a log-only one (it has no play log), nor a point without numbers
+  assert.equal((await postTimeline(e, [{ hash: '31', log: true }], lampa)).status, 400);
+  // an answer with what DDD played
+  await worker.fetch(new Request(`https://w/play/${H}?file=1&tl=31&card=movie_9&title=Film`, { headers: stick }), e);
+  await postTimeline(e, [{ hash: '31', time: 3000, duration: 7000, percent: 43, card: 'movie_9', end: 'user',
+    audio: 'Dub|ru|audio/ac3|6', lang: 'ru,uk', sub: 'off', speed: 1.25 }]);
+  assert.deepEqual(rows()[1], { time: 3000, end_by: 'user', audio: 'Dub|ru|audio/ac3|6', lang: 'ru,uk', sub: 'off', speed: 1.25,
+    error: null });
+  await postTimeline(e, [{ hash: '31', time: 3010, duration: 7000, percent: 43, audio: 'x\ny', speed: 99, error: '<b>' }]);
+  assert.equal(rows()[1].audio, 'Dub|ru|audio/ac3|6', 'a bad value is dropped, not kept over a good one');
+  const { plays } = await (await worker.fetch(new Request('https://w/plays?n=1', { headers: stick }), e)).json();
+  assert.equal(plays[0].audio, 'Dub|ru|audio/ac3|6');
+});
+
+test('plays: DDD going on to the next episode ends the one before with "next", not "no answer"', async () => {
+  torbox({ ...ready, 'mylist?id': { success: true, data: { ...pack, name: 'Show.S01.1080p.WEB-DL' } } });
+  const e = tlEnv();
+  await worker.fetch(new Request(`https://w/play/${H}?file=0&tl=41&card=tv_5&title=Show&s=1&e=1`, { headers: stick }), e);
+  await postTimeline(e, [{ hash: '41', time: 2900, duration: 3000, percent: 96, card: 'tv_5', season: 1, episode: 1 }]);
+  await postTimeline(e, [{ hash: '42', time: 30, duration: 3000, percent: 1, card: 'tv_5', season: 1, episode: 2 }]);
+  assert.deepEqual(e.DB.raw.prepare('SELECT tl, end_by FROM play_log ORDER BY id').all().map((r) => [r.tl, r.end_by]),
+    [['41', 'next'], ['42', null]]);
+});
+
+test('plays: a later episode that fails to start (no point, log-only) gets a row of its own, not yesterday\'s', async () => {
+  torbox({ ...ready, 'mylist?id': { success: true, data: { ...pack, name: 'Show.S01.1080p.WEB-DL' } } });
+  const e = tlEnv();
+  const rows = () => e.DB.raw.prepare('SELECT tl, time, end_by, error FROM play_log ORDER BY id').all().map((r) => ({ ...r }));
+  // yesterday: E2 played from Play (its row is within the 12 hours), then E1 today from Play, DDD goes on to E2
+  await worker.fetch(new Request(`https://w/play/${H}?file=1&tl=52&card=tv_5&title=Show&s=1&e=2`, { headers: stick }), e);
+  await postTimeline(e, [{ hash: '52', time: 600, duration: 3000, percent: 20, card: 'tv_5', season: 1, episode: 2, end: 'user' }]);
+  await worker.fetch(new Request(`https://w/play/${H}?file=0&tl=51&card=tv_5&title=Show&s=1&e=1`, { headers: stick }), e);
+  await postTimeline(e, [{ hash: '51', time: 2900, duration: 3000, percent: 96, card: 'tv_5', season: 1, episode: 1 }]);
+  await postTimeline(e, [{ hash: '52', log: true, card: 'tv_5', season: 1, episode: 2, end: 'error', error: 'ERROR_CODE_IO_UNSPECIFIED' }]);
+  assert.deepEqual(rows(), [
+    { tl: '52', time: 600, end_by: 'user', error: null }, // yesterday's stays
+    { tl: '51', time: 2900, end_by: 'next', error: null },
+    { tl: '52', time: null, end_by: 'error', error: 'ERROR_CODE_IO_UNSPECIFIED' }]);
 });
 
 // Your <year>: the timeline's points, the play log and CUB's history of the year, TMDB's genres and directors once.

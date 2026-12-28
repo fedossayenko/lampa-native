@@ -11,6 +11,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
+import android.os.SystemClock;
 import android.graphics.Color;
 import android.util.Log;
 import android.view.Gravity;
@@ -24,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
@@ -46,6 +48,13 @@ final class Playback extends Main.Part {
     // level: the source list (or the film page, Continue) it was asked from: gone meanwhile, no DDD.
     void play(Film f, Home.Card c, int season, int episode, String hash, int fileIdx, String name,
                       View level) {
+        play(f, c, season, episode, hash, fileIdx, name, level, -1);
+    }
+
+    // fromMs: where DDD starts (Continue's Resume at …, a point the worker would start over), -1: the worker's point.
+    void play(Film f, Home.Card c, int season, int episode, String hash, int fileIdx, String name,
+                      View level, long fromMs) {
+        if (justStarted()) return; // DDD is starting from the first press
         if (busyIfAsking()) return; // a second OK while the link comes: one DDD, one playback
         if (m.kids && !m.kidsScreen.mayPlay(c)) return; // Continue's too: checked, and time left today
         m.asking = true;
@@ -53,7 +62,8 @@ final class Playback extends Main.Part {
         // Kids mode: no point of the household's, no play log row (the worker's &kids), no Ask about this moment
         String path = Timeline.playPath(hash, fileIdx, name, m.kids ? "" : key, season > 0 ? Timeline.original(f) : null)
             + (m.kids ? "&kids=1" : Timeline.playLog(Timeline.card(c), f.name(), season, episode)
-                + (m.homeServer.isEmpty() ? "" : "&ask=1")); // a film's /stream address, for Ask about this moment
+                + (m.homeServer.isEmpty() ? "" : "&ask=1")) // a film's /stream address, for Ask about this moment
+            + (fromMs >= 0 ? "&from=" + fromMs / 1000 : ""); // the play log's start
 
         waiting("Getting the link…");
         // Our DDD fork's skip times (intro, recap, credits) from the worker, asked alongside the link
@@ -68,6 +78,7 @@ final class Playback extends Main.Part {
         if (stillsAsked != null) Main.thread("stills", stillsAsked);
         m.async(() -> {
             String message;
+            boolean disc = false; // 422: a disc's stream (the worker's /play)
             try {
                 Answer a = m.ask(path, null);
                 Timeline.Link l = Timeline.link(a.code(), a.body());
@@ -108,11 +119,11 @@ final class Playback extends Main.Part {
                         m.addHistory(c);
                         String[] titles = l.playlist().stream().map(e -> f.heading(e.season(), e.episode()))
                             .toArray(String[]::new);
-                        long startMs = l.startMs();
+                        long startMs = fromMs >= 0 ? fromMs : l.startMs();
                         List<Timeline.Episode> playlist = l.playlist();
                         if (m.kids) {
                             Timeline.Point at = m.kidsScreen.point(key);
-                            startMs = Timeline.startMs(at.time(), at.percent());
+                            if (fromMs < 0) startMs = Timeline.startMs(at.time(), at.percent()); // Resume at …: fromMs
                             playlist = Kids.keyed(playlist, f);
                             m.kidsScreen.started(f, c, season, episode);
                         }
@@ -124,15 +135,19 @@ final class Playback extends Main.Part {
                     return;
                 }
                 message = l.message();
-                if (a.code() == 202) m.sourcesScreen.downloading(f.imdb()); // its list: past the HTTP cache a while
+                // its list: past the HTTP cache a while (422: a disc's stream, which the next list shows as a Disc)
+                if (a.code() == 202 || a.code() == 422) m.sourcesScreen.downloading(f.imdb());
+                disc = a.code() == 422;
                 Log.w(Main.TAG, "play " + hash + ": HTTP " + a.code() + " " + message); // the code: here, not on screen
             } catch (Exception e) {
                 Log.w(Main.TAG, "play " + hash, e);
                 message = e instanceof FileNotFoundException ? e.getMessage() : Timeline.AGAIN;
             }
             String told = message;
+            boolean refused = disc;
             m.ui.post(() -> {
                 answered();
+                if (refused) discs.add(Sources.refusal(hash, fileIdx)); // no automatic pick takes it again (Sources.best)
                 Toast.makeText(m, told, Toast.LENGTH_LONG).show();
             });
         });
@@ -167,6 +182,19 @@ final class Playback extends Main.Part {
         if (!m.asking) return false;
         Toast.makeText(m, "Just a moment: still on it…", Toast.LENGTH_SHORT).show();
         return true;
+    }
+
+    // When DDD was last started (uptime ms): a second OK right after it is dropped (Timeline.secondPress); 0 once it
+    // answered or couldn't start
+    private long startedAt;
+
+    // Releases /play refused this run as a disc's stream (422), Sources.refusal keys: the automatic picks pass them over
+    // (Sources.best, Kids.find), a page's ▶ Play read before drops its pick (Sources.refused)
+    final Set<String> discs = java.util.concurrent.ConcurrentHashMap.newKeySet(); // read off the UI thread too
+
+    // A second OK right after DDD was started (Timeline.secondPress): dropped, here and in Kids' Play before its search
+    boolean justStarted() {
+        return Timeline.secondPress(startedAt, SystemClock.uptimeMillis());
     }
 
     // titles: the playlist's (an episode and the ones after it in its torrent): DDD goes on to the next by itself.
@@ -210,9 +238,10 @@ final class Playback extends Main.Part {
 
         m.playing = p;
         SharedPreferences.Editor now = m.getSharedPreferences("playing", Context.MODE_PRIVATE).edit().clear()
-            .putString("now", p.toJson()).putString("url", url);
+            .putString("now", p.toJson()).putString("url", url).putString("lang", audio); // lang: for the play log
         if (m.kids) m.kidsScreen.counting(now, url, p.startMs());
         now.apply();
+        startedAt = SystemClock.uptimeMillis();
         try {
             try {
                 m.startActivityForResult(i, PLAY);
@@ -221,6 +250,7 @@ final class Playback extends Main.Part {
                 m.startActivityForResult(i.setComponent(null), PLAY);
             }
         } catch (ActivityNotFoundException e) {
+            startedAt = 0;
             m.playing = null;
             m.getSharedPreferences("playing", Context.MODE_PRIVATE).edit().clear().apply(); // nothing is playing
             Toast.makeText(m, "DDD player isn't installed.", Toast.LENGTH_LONG).show();
@@ -245,13 +275,18 @@ final class Playback extends Main.Part {
         // Its answer carries the final position: the reports of Progress end with the playback (else its address
         // would stay good for any later broadcast that knew it)
         if (request == PLAY && m.kids) m.kidsScreen.ended(data);
-        if (request == PLAY) m.getSharedPreferences("playing", Context.MODE_PRIVATE).edit().clear().apply();
+        SharedPreferences playing = m.getSharedPreferences("playing", Context.MODE_PRIVATE);
+        String lang = playing.getString("lang", null); // the audio_lang it was started with
+        if (request == PLAY) {
+            playing.edit().clear().apply();
+            startedAt = 0; // DDD is gone: the next OK plays, however soon (an error or a quick Back)
+        }
         if (request != PLAY || started == null) return;
-        if (result == Activity.RESULT_OK && data != null) answered(started, data);
+        if (result == Activity.RESULT_OK && data != null) answered(started, data, lang);
         if (m.kids) m.kidsScreen.afterPlay(started.card());
     }
 
-    private void answered(Timeline.Playing started, Intent data) {
+    private void answered(Timeline.Playing started, Intent data, String lang) {
         String at = data.getData() == null ? null : data.getData().toString();
         Timeline.Playing p = started.at(at);
         for (Timeline.Episode e : started.before(at)) {
@@ -274,11 +309,19 @@ final class Playback extends Main.Part {
         if (data.hasExtra("speed")) tracks.putFloat(p.card() + " speed", data.getFloatExtra("speed", 1f));
         else tracks.remove(p.card() + " speed");
         tracks.apply();
+        // How it ended and what it played, for the play log. error_name, error_code: our DDD fork's, with end_by "error"
+        String error = data.getStringExtra("error_name");
+        if (error == null && data.hasExtra("error_code")) error = String.valueOf(data.getIntExtra("error_code", 0));
+        Timeline.Ended ended = new Timeline.Ended(data.getStringExtra("end_by"), audio, lang, sub,
+            data.hasExtra("speed") ? data.getFloatExtra("speed", 1f) : null, error);
         // DDD puts Kotlin Longs (checked: 4030 s of The Dark Knight came back)
         long[] t = p.saved(data.getLongExtra("position", 0), data.getLongExtra("duration", 0),
             "completion".equals(data.getStringExtra("end_by")));
-        if (t == null) return;
-        m.marks.put(p.key(), new Timeline.Point((int) t[0], (int) t[1], (int) t[2]));
+        if (t == null) { // nothing to resume from (it never started: no duration; or back in its first seconds)
+            if (!m.kids) send(p.body(null, ended), false); // still how it ended: a failed start was a "0/0m null" row
+            return;
+        }
+        m.marks.put(p.key(), new Timeline.Point((int) t[0], (int) t[1], (int) t[2], System.currentTimeMillis()));
         m.played.add(p.key());
         m.filmPage.remark(); // the episode's row under the sources
         if (m.kids) { // stays on the TV: no grade asked, nothing sent
@@ -289,10 +332,15 @@ final class Playback extends Main.Part {
             m.filmPage.askGradeFor = p.card();
             m.filmPage.askGrade();
         }
-        String json = p.body(t, data.getStringExtra("end_by"));
+        send(p.body(t, ended), true);
+    }
+
+    // The answer to the worker's /timeline (the point, how it ended). point: a resume point changed, so Continue
+    // browsing (/mine) is read again; a log-only answer changes nothing there.
+    private void send(String json, boolean point) {
         m.load(null, "timeline", () -> m.ask("/timeline", json.getBytes(StandardCharsets.UTF_8)).code(), code -> {
             if (code != 204) Log.w(Main.TAG, "timeline: HTTP " + code);
-            m.loadMine(); // the film just played, in Continue browsing
+            if (point) m.loadMine(); // the film just played, in Continue browsing
         }, () -> { }); // ponytail: lost; keep it on the stick and send it later if this shows up
     }
 }

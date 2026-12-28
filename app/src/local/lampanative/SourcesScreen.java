@@ -145,7 +145,7 @@ final class SourcesScreen extends Main.Part {
         }, p -> { // alive: not left
             req.list().removeView(req.status()); // "Loading sources…", or an error tried again
             for (Sources.Source s : p.streams()) { // each release once in all the pages: it plays once
-                if (Sources.autoplays(s, req.autoplay(), req.prefer())) {
+                if (Sources.autoplays(s, req.autoplay(), req.prefer(), m.playback.discs)) {
                     m.playback.play(req.f(), req.c(), req.season(), req.episode(), s.hash(), s.fileIdx(), s.title(),
                         req.level());
                 }

@@ -205,8 +205,13 @@ final class FilmPage extends Main.Part {
             Sources.Source[] best = new Sources.Source[1]; // ▶ Play's release, once the first sources are read
             TextView watch = m.ux.button(picks || m.kids && !series ? "▶  Play" : "▶  Watch", v -> {
                 if (series) new Episodes(m, f, c, Timeline.resume(f.episodes(), (s, e) -> m.marks.get(Timeline.key(f, s, e)))).show();
-                else if (best[0] != null) m.playback.play(f, c, 0, 0, best[0].hash(), best[0].fileIdx(), best[0].title(), Ui.levelOf(column));
-                else m.sourcesScreen.showSources(f, c, 0, 0, null, false); // none cached, or not read yet
+                else if (best[0] != null && !Sources.refused(best[0], m.playback.discs)) { // not refused since it was picked
+                    m.playback.play(f, c, 0, 0, best[0].hash(), best[0].fileIdx(), best[0].title(), Ui.levelOf(column));
+                } else {
+                    if (best[0] != null) plays.setText(""); // refused as a disc's stream: no "Plays …" line for it
+                    best[0] = null;
+                    m.sourcesScreen.showSources(f, c, 0, 0, null, false); // none cached, or not read yet
+                }
             });
             watch.setOnFocusChangeListener((v, focused) -> { // up from the rows: the whole top again
                 if (focused) ((ScrollView) column.getParent()).scrollTo(0, 0);
@@ -233,7 +238,7 @@ final class FilmPage extends Main.Part {
         // once the marks are known (remark), as Continue's
         if (series && loaded && watchable && !m.kids) {
             Supplier<List<int[]>> last = () -> Film.before(f.episodes(),
-                Timeline.continueTo(true, f, m.marks::get, last(c)), 3);
+                Timeline.continueTo(true, f, m.marks::get, last(c), 0), 3);
             TextView story = m.ux.button("Story so far", v -> {
                 List<int[]> now = last.get();
                 if (!now.isEmpty()) m.storySoFar(c, now);
@@ -522,7 +527,7 @@ final class FilmPage extends Main.Part {
             }
             return Sources.parse(new String(m.sourcesScreen.streams(f.imdb(), 0, 0, langs, 0), StandardCharsets.UTF_8));
         }, p -> {
-            Sources.Source got = Sources.best(p);
+            Sources.Source got = Sources.best(p, m.playback.discs);
             best[0] = got;
             plays.setText(got != null ? playsLine(got) : Sources.unchecked(p.streams()) ? "TorBox isn't answering: ▶ Play lists the sources"
                 : "Nothing cached in " + m.shownLangs() + ": ▶ Play lists the sources");
@@ -620,37 +625,50 @@ final class FilmPage extends Main.Part {
     }
 
     // Continue, beside Watch while there is somewhere to go on (marks: the worker's points, DDD's): a series to the
-    // episode being watched or the next one, a film being watched. Its source last played again when it is that
+    // episode being watched or the next one, a film being watched, or played near its end lately ("Resume at 2:01:50":
+    // from that point; Watch stays beside it as "Start over", Timeline.nearEnd). Its source last played again when it is that
     // episode (or the film); else that episode's list, and the same release (a season's torrent) plays from it
     // at once when it has that episode, else it is only focused.
     // hides: watch is ▶ Play, which Continue stands in for while it shows (both resume; a shorter row).
-    View continueButton(Film f, Home.Card c, View watch, View column, boolean hides) {
+    View continueButton(Film f, Home.Card c, TextView watch, View column, boolean hides) {
         boolean series = c.type().equals("tv");
+        CharSequence watchText = watch.getText();
         TextView b = m.ux.button("", v -> {
             Timeline.Last last = last(c);
-            int[] to = Timeline.continueTo(series, f, m.marks::get, last);
+            int[] to = Timeline.continueTo(series, f, m.marks::get, last, System.currentTimeMillis());
             if (to == null) return; // hidden meanwhile
-            if (Timeline.replays(last, to)) {
-                m.playback.play(f, c, to[0], to[1], last.hash(), last.fileIdx(), last.name(), Ui.levelOf(column));
+            if (Timeline.replays(last, to)) { // near its end: from that point (the worker's answer would start it over)
+                m.playback.play(f, c, to[0], to[1], last.hash(), last.fileIdx(), last.name(), Ui.levelOf(column),
+                    series ? -1 : endMs(f));
             } else {
                 reopen(f, c, to[0], to[1], last != null ? last.hash() : null, true);
             }
         });
         Runnable mark = () -> {
-            int[] to = Timeline.continueTo(series, f, m.marks::get, last(c));
+            int[] to = Timeline.continueTo(series, f, m.marks::get, last(c), System.currentTimeMillis());
             boolean was = b.getVisibility() == View.VISIBLE;
             b.setVisibility(to == null ? View.GONE : View.VISIBLE);
-            if (hides && to == null) watch.setVisibility(View.VISIBLE);
+            long endMs = series || to == null ? -1 : endMs(f);
+            boolean end = endMs >= 0; // Resume at … · Start over
+            watch.setText(end ? "▶  Start over" : watchText);
+            if (hides && (to == null || end)) watch.setVisibility(View.VISIBLE);
             if (to == null) return;
             String left = series ? null : Timeline.posterLeft(m.cub.left().get(Timeline.card(c)));
-            b.setText(series ? "▶  Continue S" + to[0] + " E" + to[1] : left == null ? "▶  Continue" : "▶  Continue · " + left);
+            b.setText(series ? "▶  Continue S" + to[0] + " E" + to[1] : end ? "▶  Resume at " + Ask.clock(endMs)
+                : left == null ? "▶  Continue" : "▶  Continue · " + left);
             if (!was && watch.hasFocus()) b.requestFocus(); // shown now: the one to press
-            if (hides) watch.setVisibility(View.GONE);
+            if (hides && !end) watch.setVisibility(View.GONE);
         };
         b.setVisibility(View.GONE);
         b.setTag(mark);
         mark.run();
         return b;
+    }
+
+    // A film played near its end lately (Timeline.nearEnd): its point in ms, where Resume at … starts; -1: none.
+    long endMs(Film f) {
+        Timeline.Point at = m.marks.get(Timeline.key(f, 0, 0));
+        return Timeline.nearEnd(at, System.currentTimeMillis()) ? at.time() * 1000L : -1;
     }
 
     // ⋯ beside Watch, a side sheet: a series' episode ratings (signed in or not), then, signed in, Claude's notes and Add

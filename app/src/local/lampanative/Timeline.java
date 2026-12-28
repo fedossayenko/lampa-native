@@ -52,8 +52,13 @@ final class Timeline {
         return all.toString();
     }
 
-    /** A resume point as Lampa keeps it: seconds, seconds (0: Lampa didn't say), percent. */
-    record Point(int time, int duration, int percent) {}
+    /** A resume point as Lampa keeps it: seconds, seconds (0: Lampa didn't say), percent; when it was saved (ms, 0: not
+     *  known). */
+    record Point(int time, int duration, int percent, long updated) {
+        Point(int time, int duration, int percent) {
+            this(time, duration, percent, 0);
+        }
+    }
 
     enum State { NONE, WATCHING, WATCHED }
 
@@ -71,7 +76,7 @@ final class Timeline {
         for (Iterator<String> i = all.keys(); i.hasNext(); ) {
             String hash = i.next();
             JSONObject t = all.getJSONObject(hash);
-            m.put(hash, new Point(t.optInt("time"), t.optInt("duration"), t.optInt("percent"))); // Lampa's may lack one
+            m.put(hash, new Point(t.optInt("time"), t.optInt("duration"), t.optInt("percent"), t.optLong("updated"))); // Lampa's may lack one
         }
         return m;
     }
@@ -168,11 +173,33 @@ final class Timeline {
         played.removeAll(keys);
     }
 
-    // Continue's {season, episode}: a series' resume(); a film {0, 0} while it's being watched and its source is
-    // kept here (else Watch does the same); null: no Continue. mark: a key's point.
-    static int[] continueTo(boolean series, Film f, Function<String, Point> mark, Last last) {
+    // Continue's {season, episode}: a series' resume(); a film {0, 0} while it's being watched, or played near its end
+    // lately (nearEnd: Resume at …), and its source is kept here (else Watch does the same); null: no Continue. mark: a
+    // key's point; now: the time (ms).
+    static int[] continueTo(boolean series, Film f, Function<String, Point> mark, Last last, long now) {
         if (series) return resume(f.episodes(), (s, e) -> mark.apply(key(f, s, e)));
-        return last != null && state(mark.apply(key(f, 0, 0))) == State.WATCHING ? new int[] {0, 0} : null;
+        Point p = mark.apply(key(f, 0, 0));
+        return last != null && (state(p) == State.WATCHING || nearEnd(p, now)) ? new int[] {0, 0} : null;
+    }
+
+    // A film played to 90 % or more (Watched: Play starts it over, as Lampa) within NEAR_END_MS, with a minute or more
+    // after its point: Continue offers to resume there (Shang-Chi 2026-12-27: Back at 92 %, then played again from 0 and
+    // scrubbed to the end, for the scene after the credits), ▶ says Start over. One DDD played to its end (completion:
+    // the point is the duration) has nothing after it.
+    static final long NEAR_END_MS = 2 * 24 * 3600_000L;
+
+    static boolean nearEnd(Point p, long now) {
+        return p != null && p.percent() >= 90 && p.updated() > 0 && now - p.updated() < NEAR_END_MS
+            && p.duration() - p.time() >= 60;
+    }
+
+    // A second OK on the page within this long after DDD was started is the same press again: DDD's window takes a moment
+    // to cover ours, and the second press asked for a second link (The Grinch 2026-12-26: two Play rows 1.7 s apart,
+    // DDD's reports all on the second). Dropped.
+    static final long SECOND_PRESS_MS = 2000;
+
+    static boolean secondPress(long startedAt, long now) {
+        return startedAt > 0 && now >= startedAt && now - startedAt < SECOND_PRESS_MS;
     }
 
     // Continue plays the kept source again when it is that episode (or the film); else it opens that episode's list.
@@ -301,6 +328,11 @@ final class Timeline {
 
     static final String AGAIN = "Can't get the link. Try again.";
 
+    /** How a playback ended, from DDD's answer, for the play log: its end_by ("completion", "user", "limit", "error";
+     *  null: none said), the audio track it played (its audio_track), the languages asked (audio_lang), the subtitles
+     *  (subtitle_track), a speed picked (null: its default), and its error's name (our DDD fork, with "error"). */
+    record Ended(String by, String audio, String lang, String sub, Float speed, String error) {}
+
     /** What DDD is playing and where it started (ms): kept across process death (DDD playing 4K may get us killed). */
     // playlist: DDD's episodes, this one first (empty: one file). DDD answers with the address it stopped on.
     record Playing(String key, String card, int season, int episode, long startMs, List<Episode> playlist) {
@@ -381,12 +413,21 @@ final class Timeline {
         }
 
         // POST /timeline: where DDD stopped ({time, duration, percent} from saved()); the worker stamps the time.
-        // end: DDD's end_by with its answer ("completion", "user"; null: a report while it plays), for the play log
-        String body(long[] t, String end) {
+        // end: how it ended, with its answer (null: a report while it plays), for the play log. t null: no point to save
+        // (it never started: no duration), only how it ended ("log": the worker saves no resume point of it)
+        String body(long[] t, Ended end) {
             try {
-                JSONObject p = new JSONObject().put("hash", key).put("time", t[0]).put("duration", t[1])
-                    .put("percent", t[2]).put("card", card).put("season", season).put("episode", episode);
-                if (end != null) p.put("end", end);
+                JSONObject p = new JSONObject().put("hash", key).put("card", card).put("season", season).put("episode", episode);
+                if (t != null) p.put("time", t[0]).put("duration", t[1]).put("percent", t[2]);
+                else p.put("log", true);
+                if (end != null) {
+                    p.put("end", end.by());
+                    for (String[] kv : new String[][] {{"audio", end.audio()}, {"lang", end.lang()}, {"sub", end.sub()},
+                        {"error", end.error()}}) {
+                        if (kv[1] != null && !kv[1].isEmpty()) p.put(kv[0], kv[1]);
+                    }
+                    if (end.speed() != null) p.put("speed", (double) end.speed());
+                }
                 return new JSONObject().put("timelines", new JSONArray().put(p)).toString();
             } catch (JSONException e) {
                 throw new AssertionError(e); // numbers and strings only
