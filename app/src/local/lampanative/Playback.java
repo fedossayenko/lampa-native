@@ -11,6 +11,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
+import android.os.SystemClock;
 import android.graphics.Color;
 import android.util.Log;
 import android.view.Gravity;
@@ -46,6 +47,13 @@ final class Playback extends Main.Part {
     // level: the source list (or the film page, Continue) it was asked from: gone meanwhile, no DDD.
     void play(Film f, Home.Card c, int season, int episode, String hash, int fileIdx, String name,
                       View level) {
+        play(f, c, season, episode, hash, fileIdx, name, level, -1);
+    }
+
+    // fromMs: where DDD starts (Continue's Resume at …, a point the worker would start over), -1: the worker's point.
+    void play(Film f, Home.Card c, int season, int episode, String hash, int fileIdx, String name,
+                      View level, long fromMs) {
+        if (Timeline.secondPress(startedAt, SystemClock.uptimeMillis())) return; // DDD is starting from the first press
         if (busyIfAsking()) return; // a second OK while the link comes: one DDD, one playback
         if (m.kids && !m.kidsScreen.mayPlay(c)) return; // Continue's too: checked, and time left today
         m.asking = true;
@@ -53,7 +61,8 @@ final class Playback extends Main.Part {
         // Kids mode: no point of the household's, no play log row (the worker's &kids), no Ask about this moment
         String path = Timeline.playPath(hash, fileIdx, name, m.kids ? "" : key, season > 0 ? Timeline.original(f) : null)
             + (m.kids ? "&kids=1" : Timeline.playLog(Timeline.card(c), f.name(), season, episode)
-                + (m.homeServer.isEmpty() ? "" : "&ask=1")); // a film's /stream address, for Ask about this moment
+                + (m.homeServer.isEmpty() ? "" : "&ask=1")) // a film's /stream address, for Ask about this moment
+            + (fromMs >= 0 ? "&from=" + fromMs / 1000 : ""); // the play log's start
 
         waiting("Getting the link…");
         // Our DDD fork's skip times (intro, recap, credits) from the worker, asked alongside the link
@@ -108,7 +117,7 @@ final class Playback extends Main.Part {
                         m.addHistory(c);
                         String[] titles = l.playlist().stream().map(e -> f.heading(e.season(), e.episode()))
                             .toArray(String[]::new);
-                        long startMs = l.startMs();
+                        long startMs = fromMs >= 0 ? fromMs : l.startMs();
                         List<Timeline.Episode> playlist = l.playlist();
                         if (m.kids) {
                             Timeline.Point at = m.kidsScreen.point(key);
@@ -170,6 +179,9 @@ final class Playback extends Main.Part {
         return true;
     }
 
+    // When DDD was last started (uptime ms): a second OK right after it is dropped (Timeline.secondPress)
+    private long startedAt;
+
     // titles: the playlist's (an episode and the ones after it in its torrent): DDD goes on to the next by itself.
     // skips: the worker's skip times by "season:episode" ("0:0": a film). film: Ask about this moment's (Ask.film).
     void startPlayer(String url, String title, String audio, Timeline.Playing p, String[] titles,
@@ -214,6 +226,7 @@ final class Playback extends Main.Part {
             .putString("now", p.toJson()).putString("url", url);
         if (m.kids) m.kidsScreen.counting(now, url, p.startMs());
         now.apply();
+        startedAt = SystemClock.uptimeMillis();
         try {
             try {
                 m.startActivityForResult(i, PLAY);

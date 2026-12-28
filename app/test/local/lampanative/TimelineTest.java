@@ -76,11 +76,11 @@ class TimelineTest {
             List.of(), "", List.of());
         Timeline.Point watching = new Timeline.Point(600, 2400, 25), watched = new Timeline.Point(2300, 2400, 95);
         Timeline.Last filmLast = new Timeline.Last(0, 0, "h", 0, "Foo.mkv");
-        assert Timeline.continueTo(false, film, k -> watching, null) == null : "no source kept: Watch";
-        assert java.util.Arrays.equals(Timeline.continueTo(false, film, k -> watching, filmLast), new int[] {0, 0});
-        assert Timeline.continueTo(false, film, k -> watched, filmLast) == null;
+        assert Timeline.continueTo(false, film, k -> watching, null, 0) == null : "no source kept: Watch";
+        assert java.util.Arrays.equals(Timeline.continueTo(false, film, k -> watching, filmLast, 0), new int[] {0, 0});
+        assert Timeline.continueTo(false, film, k -> watched, filmLast, 0) == null;
         String e2 = Timeline.key(show, 1, 2);
-        int[] to = Timeline.continueTo(true, show, k -> k.equals(e2) ? watched : null, null);
+        int[] to = Timeline.continueTo(true, show, k -> k.equals(e2) ? watched : null, null, 0);
         assert java.util.Arrays.equals(to, new int[] {1, 3});
         assert Timeline.replays(new Timeline.Last(1, 3, "h", 2, "x"), to);
         assert !Timeline.replays(new Timeline.Last(1, 2, "h", 1, "x"), to) : "the next episode: its list";
@@ -108,7 +108,7 @@ class TimelineTest {
     void testMarksParsed() throws Exception {
         java.util.Map<String, Timeline.Point> m = Timeline.marks(
             "{\"timelines\":{\"7\":{\"time\":600,\"duration\":2400,\"percent\":25,\"updated\":1,\"card\":\"tv_1\"}}}");
-        assert m.size() == 1 && m.get("7").equals(new Timeline.Point(600, 2400, 25));
+        assert m.size() == 1 && m.get("7").equals(new Timeline.Point(600, 2400, 25, 1));
         assert Timeline.marks("{\"timelines\":{}}").isEmpty();
         // a point without duration (Lampa's) keeps the others' marks
         m = Timeline.marks("{\"timelines\":{\"7\":{\"time\":600,\"percent\":25},\"8\":{\"time\":1,\"duration\":2,\"percent\":50}}}");
@@ -243,6 +243,32 @@ class TimelineTest {
         assert new org.json.JSONObject(p.body(new long[] {7000, 7000, 100}, "completion")).getJSONArray("timelines")
             .getJSONObject(0).getString("end").equals("completion");
         assert !p.body(new long[] {1, 2, 50}, null).contains("\"end\"");
+    }
+
+    // A film played near its end lately: Continue offers Resume at its point (Shang-Chi: Back at 92 %, 7310 of 7941 s,
+    // then played again from 0 and scrubbed to the end); not past two days, not one played to its very end.
+    void testNearEnd() {
+        long now = 1_798_200_000_000L, hour = 3600_000L;
+        Timeline.Point shangChi = new Timeline.Point(7310, 7941, 92, now - 5 * hour);
+        assert Timeline.nearEnd(shangChi, now);
+        assert !Timeline.nearEnd(new Timeline.Point(7310, 7941, 92, now - 49 * hour), now) : "past two days";
+        assert !Timeline.nearEnd(new Timeline.Point(7941, 7941, 100, now - hour), now) : "played to its end: nothing after";
+        assert !Timeline.nearEnd(new Timeline.Point(5430, 7941, 68, now - hour), now) : "being watched: Continue as before";
+        assert !Timeline.nearEnd(new Timeline.Point(7310, 7941, 92), now) : "when unknown (Lampa's): not offered";
+        assert !Timeline.nearEnd(null, now);
+        Film f = Film.of(new Home.Card(566525, "movie", "Shang-Chi and the Legend of the Ten Rings", "2021", "", 0, ""));
+        Timeline.Last last = new Timeline.Last(0, 0, "h", 0, "Shang-Chi.mkv");
+        java.util.function.Function<String, Timeline.Point> mark = k -> k.equals(Timeline.key(f, 0, 0)) ? shangChi : null;
+        assert java.util.Arrays.equals(Timeline.continueTo(false, f, mark, last, now), new int[] {0, 0});
+        assert Timeline.continueTo(false, f, mark, last, now + 3 * 24 * hour) == null : "later: Watched, no Continue";
+        assert Timeline.continueTo(false, f, mark, null, now) == null : "no source kept: Watch";
+        assert Timeline.clock(7310).equals("2:01:50") && Timeline.clock(2710).equals("45:10") && Timeline.clock(5).equals("0:05");
+    }
+
+    // A second OK right after DDD was started is the same press (The Grinch: two Play rows 1.7 s apart).
+    void testSecondPress() {
+        assert Timeline.secondPress(10_000, 11_650) : "1.65 s after: dropped";
+        assert !Timeline.secondPress(10_000, 12_000) && !Timeline.secondPress(0, 1_000) : "later, or never started: plays";
     }
 
     // POST /timeline: one point as the worker takes it (it stamps `updated` itself).

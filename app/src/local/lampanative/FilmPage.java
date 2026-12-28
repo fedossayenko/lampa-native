@@ -233,7 +233,7 @@ final class FilmPage extends Main.Part {
         // once the marks are known (remark), as Continue's
         if (series && loaded && watchable && !m.kids) {
             Supplier<List<int[]>> last = () -> Film.before(f.episodes(),
-                Timeline.continueTo(true, f, m.marks::get, last(c)), 3);
+                Timeline.continueTo(true, f, m.marks::get, last(c), 0), 3);
             TextView story = m.ux.button("Story so far", v -> {
                 List<int[]> now = last.get();
                 if (!now.isEmpty()) m.storySoFar(c, now);
@@ -620,32 +620,40 @@ final class FilmPage extends Main.Part {
     }
 
     // Continue, beside Watch while there is somewhere to go on (marks: the worker's points, DDD's): a series to the
-    // episode being watched or the next one, a film being watched. Its source last played again when it is that
+    // episode being watched or the next one, a film being watched, or played near its end lately ("Resume at 2:01:50":
+    // from that point; Watch stays beside it as "Start over", Timeline.nearEnd). Its source last played again when it is that
     // episode (or the film); else that episode's list, and the same release (a season's torrent) plays from it
     // at once when it has that episode, else it is only focused.
     // hides: watch is ▶ Play, which Continue stands in for while it shows (both resume; a shorter row).
-    View continueButton(Film f, Home.Card c, View watch, View column, boolean hides) {
+    View continueButton(Film f, Home.Card c, TextView watch, View column, boolean hides) {
         boolean series = c.type().equals("tv");
+        CharSequence watchText = watch.getText();
         TextView b = m.ux.button("", v -> {
             Timeline.Last last = last(c);
-            int[] to = Timeline.continueTo(series, f, m.marks::get, last);
+            int[] to = Timeline.continueTo(series, f, m.marks::get, last, System.currentTimeMillis());
             if (to == null) return; // hidden meanwhile
-            if (Timeline.replays(last, to)) {
-                m.playback.play(f, c, to[0], to[1], last.hash(), last.fileIdx(), last.name(), Ui.levelOf(column));
+            Timeline.Point at = series ? null : m.marks.get(Timeline.key(f, 0, 0));
+            if (Timeline.replays(last, to)) { // near its end: from that point (the worker's answer would start it over)
+                m.playback.play(f, c, to[0], to[1], last.hash(), last.fileIdx(), last.name(), Ui.levelOf(column),
+                    Timeline.nearEnd(at, System.currentTimeMillis()) ? at.time() * 1000L : -1);
             } else {
                 reopen(f, c, to[0], to[1], last != null ? last.hash() : null, true);
             }
         });
         Runnable mark = () -> {
-            int[] to = Timeline.continueTo(series, f, m.marks::get, last(c));
+            int[] to = Timeline.continueTo(series, f, m.marks::get, last(c), System.currentTimeMillis());
             boolean was = b.getVisibility() == View.VISIBLE;
             b.setVisibility(to == null ? View.GONE : View.VISIBLE);
-            if (hides && to == null) watch.setVisibility(View.VISIBLE);
+            Timeline.Point at = series ? null : m.marks.get(Timeline.key(f, 0, 0));
+            boolean end = to != null && Timeline.nearEnd(at, System.currentTimeMillis()); // Resume at … · Start over
+            watch.setText(end ? "▶  Start over" : watchText);
+            if (hides && (to == null || end)) watch.setVisibility(View.VISIBLE);
             if (to == null) return;
             String left = series ? null : Timeline.posterLeft(m.cub.left().get(Timeline.card(c)));
-            b.setText(series ? "▶  Continue S" + to[0] + " E" + to[1] : left == null ? "▶  Continue" : "▶  Continue · " + left);
+            b.setText(series ? "▶  Continue S" + to[0] + " E" + to[1] : end ? "▶  Resume at " + Timeline.clock(at.time())
+                : left == null ? "▶  Continue" : "▶  Continue · " + left);
             if (!was && watch.hasFocus()) b.requestFocus(); // shown now: the one to press
-            if (hides) watch.setVisibility(View.GONE);
+            if (hides && !end) watch.setVisibility(View.GONE);
         };
         b.setVisibility(View.GONE);
         b.setTag(mark);

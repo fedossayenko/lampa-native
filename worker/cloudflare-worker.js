@@ -1828,7 +1828,9 @@ async function play(request, env, ctx, hash) {
         : rememberAudio(env, hash, got.link, true));
     }
     const point = await resume;
-    const row = env.DB && !kids && playRow(q, hash, got, point.time > 10 && point.percent < 90 ? point.time : 0); // DDD's start (Timeline.startMs)
+    // DDD's start: the point as Timeline.startMs reads it, or the app's own (&from=<s>: Resume at … near the end)
+    const from = /^\d{1,6}$/.test(q.get('from') || '') ? Number(q.get('from')) : null;
+    const row = env.DB && !kids && playRow(q, hash, got, from ?? (point.time > 10 && point.percent < 90 ? point.time : 0));
     const logged = row ? env.DB.prepare(`INSERT INTO play_log (t, tl, card, title, season, episode, hash, release, file, start)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(...row).run().catch(() => {}) : null; // no log beats no film
     const playlist = q.has('series')

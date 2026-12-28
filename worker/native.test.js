@@ -3689,6 +3689,10 @@ test('plays: a rewatch of a finished film starts at 0 (as DDD does), so its hour
   await worker.fetch(new Request(`https://w/play/${H}?file=1&tl=62&card=movie_156`, { headers: stick }), e);
   assert.deepEqual(e.DB.raw.prepare('SELECT tl, start FROM play_log ORDER BY tl').all().map((r) => [r.tl, r.start]),
     [['61', 0], ['62', 1000]]);
+  // Resume at … near the end (the app's &from=): DDD starts there, and so does the row
+  await postTimeline(e, [{ hash: '63', time: 7310, duration: 7941, percent: 92, card: 'movie_157' }]);
+  await worker.fetch(new Request(`https://w/play/${H}?file=1&tl=63&card=movie_157&from=7310`, { headers: stick }), e);
+  assert.equal(e.DB.raw.prepare("SELECT start FROM play_log WHERE tl = '63'").get().start, 7310);
 });
 
 test('plays: an older app (no card) gets its card from the first report; a probe or a link not ready logs nothing', async () => {

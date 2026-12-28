@@ -52,8 +52,13 @@ final class Timeline {
         return all.toString();
     }
 
-    /** A resume point as Lampa keeps it: seconds, seconds (0: Lampa didn't say), percent. */
-    record Point(int time, int duration, int percent) {}
+    /** A resume point as Lampa keeps it: seconds, seconds (0: Lampa didn't say), percent; when it was saved (ms, 0: not
+     *  known). */
+    record Point(int time, int duration, int percent, long updated) {
+        Point(int time, int duration, int percent) {
+            this(time, duration, percent, 0);
+        }
+    }
 
     enum State { NONE, WATCHING, WATCHED }
 
@@ -71,7 +76,7 @@ final class Timeline {
         for (Iterator<String> i = all.keys(); i.hasNext(); ) {
             String hash = i.next();
             JSONObject t = all.getJSONObject(hash);
-            m.put(hash, new Point(t.optInt("time"), t.optInt("duration"), t.optInt("percent"))); // Lampa's may lack one
+            m.put(hash, new Point(t.optInt("time"), t.optInt("duration"), t.optInt("percent"), t.optLong("updated"))); // Lampa's may lack one
         }
         return m;
     }
@@ -168,11 +173,40 @@ final class Timeline {
         played.removeAll(keys);
     }
 
-    // Continue's {season, episode}: a series' resume(); a film {0, 0} while it's being watched and its source is
-    // kept here (else Watch does the same); null: no Continue. mark: a key's point.
-    static int[] continueTo(boolean series, Film f, Function<String, Point> mark, Last last) {
+    // Continue's {season, episode}: a series' resume(); a film {0, 0} while it's being watched, or played near its end
+    // lately (nearEnd: Resume at …), and its source is kept here (else Watch does the same); null: no Continue. mark: a
+    // key's point; now: the time (ms).
+    static int[] continueTo(boolean series, Film f, Function<String, Point> mark, Last last, long now) {
         if (series) return resume(f.episodes(), (s, e) -> mark.apply(key(f, s, e)));
-        return last != null && state(mark.apply(key(f, 0, 0))) == State.WATCHING ? new int[] {0, 0} : null;
+        Point p = mark.apply(key(f, 0, 0));
+        return last != null && (state(p) == State.WATCHING || nearEnd(p, now)) ? new int[] {0, 0} : null;
+    }
+
+    // A film played to 90 % or more (Watched: Play starts it over, as Lampa) within NEAR_END_MS, with a minute or more
+    // after its point: Continue offers to resume there (Shang-Chi 2026-12-27: Back at 92 %, then played again from 0 and
+    // scrubbed to the end, for the scene after the credits), ▶ says Start over. One DDD played to its end (completion:
+    // the point is the duration) has nothing after it.
+    static final long NEAR_END_MS = 2 * 24 * 3600_000L;
+
+    static boolean nearEnd(Point p, long now) {
+        return p != null && p.percent() >= 90 && p.updated() > 0 && now - p.updated() < NEAR_END_MS
+            && p.duration() - p.time() >= 60;
+    }
+
+    // Where Resume starts: "2:01:50", "45:10" (seconds in).
+    static String clock(int seconds) {
+        int h = seconds / 3600, m = seconds / 60 % 60, s = seconds % 60;
+        return h > 0 ? String.format(java.util.Locale.ROOT, "%d:%02d:%02d", h, m, s)
+            : String.format(java.util.Locale.ROOT, "%d:%02d", m, s);
+    }
+
+    // A second OK on the page within this long after DDD was started is the same press again: DDD's window takes a moment
+    // to cover ours, and the second press asked for a second link (The Grinch 2026-12-26: two Play rows 1.7 s apart,
+    // DDD's reports all on the second). Dropped.
+    static final long SECOND_PRESS_MS = 2000;
+
+    static boolean secondPress(long startedAt, long now) {
+        return startedAt > 0 && now >= startedAt && now - startedAt < SECOND_PRESS_MS;
     }
 
     // Continue plays the kept source again when it is that episode (or the film); else it opens that episode's list.
