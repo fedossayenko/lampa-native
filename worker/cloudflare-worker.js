@@ -1097,7 +1097,8 @@ async function notes(request, env, type, id, kind) {
 // Wikidata id → the enwiki article → the season's page, else the series' or its list of episodes), TMDB's overview for
 // an episode it has none of; only episodes up to that one, so it can't tell what comes after. An answer with a word
 // written in capitals that the summaries don't have (a made-up name, or one from what the model knows of later seasons)
-// is refused: 502, nothing kept, asked again next time; one written while a Wikipedia read failed is sent, not kept.
+// is refused: 502, nothing kept, asked again next time; one written while a Wikipedia or TMDB read failed is sent, not
+// kept, and none is written (502) when that leaves nothing of the season being watched.
 // For the stick (X-Play-Token).
 // gpt-oss-120b (in the account's catalog 2026-12-28): free in Workers AI's daily allowance (~300 neurons a recap of 10k).
 const RECAPS = '@cf/openai/gpt-oss-120b';
@@ -1120,8 +1121,7 @@ async function recap(request, env, id, season, episode) {
   if (!env.DB || !env.AI) return corsError(request, 'No database or model.', 503);
   const lang = new URL(request.url).searchParams.get('lang') || 'English';
   if (!/^\p{L}[\p{L} -]{1,29}$/u.test(lang)) return corsError(request, 'Bad language.', 400); // "Norwegian Bokmål"
-  const answer = (text) => new Response(JSON.stringify({ text }), {
-    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...corsHeaders(request) } });
+  const answer = (text) => voiceAnswer(request, { text });
   const keptIn = async (l) => (await env.DB.prepare('SELECT text FROM recaps WHERE id = ? AND season = ? AND episode = ? AND lang = ?')
     .bind(id, season, episode, l).first())?.text;
   const keep = (l, text) => env.DB.prepare('INSERT OR REPLACE INTO recaps (id, season, episode, lang, text, t) VALUES (?, ?, ?, ?, ?, ?)')
@@ -1154,7 +1154,10 @@ async function recapEnglish(env, id, season, episode, until) {
   const [show, ...tmdbSeasons] = await Promise.all([tmdb(env, `tv/${id}`, '&append_to_response=external_ids'),
     ...seasons.map((k) => tmdb(env, `tv/${id}/season/${k}`))].map((p) => p.then(json).catch(() => null)));
   if (!show) return { status: 502, error: 'TMDB unavailable.' };
-  const { got: wiki, failed } = await wikiSeasons(show.external_ids?.wikidata_id, seasons, left);
+  const wikiRead = await wikiSeasons(show.external_ids?.wikidata_id, seasons, left);
+  const wiki = wikiRead.got;
+  // a season TMDB didn't give (an error, a timeout) is a failed read too: its summaries may be what is missing
+  const failed = wikiRead.failed || tmdbSeasons.some((s) => !s);
   const lines = [];
   seasons.forEach((k, i) => {
     const told = new Map((tmdbSeasons[i]?.episodes || []).map((e) => [e.episode_number, e]));
@@ -1166,6 +1169,8 @@ async function recapEnglish(env, id, season, episode, until) {
       if (summary) lines.push(`Season ${k}, episode ${e}${name ? ` "${name}"` : ''}: ${summary}`);
     }
   });
+  // nothing of the season being watched because a read failed: a recap of the season before would be the wrong one
+  if (failed && !lines.some((l) => l.startsWith(`Season ${season},`))) return { status: 502, error: 'Sources unavailable.' };
   while (lines.length > 1 && lines.join('\n').length > RECAP_SOURCE_MAX) lines.shift();
   if (!lines.length) return { status: 404, error: 'Nothing to tell it from.' };
   const source = `${show.name} (${(show.first_air_date || '').slice(0, 4)}), up to season ${season}, episode ${episode}.\n\n`
@@ -1197,17 +1202,24 @@ async function recapRun(env, system, user, until) {
 }
 
 // The words of text written with a capital that the source doesn't have in any case: a name the model made up, or
-// brought from what it knows of the series (maybe from after the last episode watched). A sentence's first word too
-// ("Zed kills Bo."), unless it is a common opener (RECAP_OPENERS).
-const RECAP_OPENERS = new Set(('a after again all also although an and as at back because before both but by despite '
-  + 'during each earlier elsewhere even eventually every everyone finally following for from having he her here his '
-  + 'however i if in it its last later meanwhile now once one only our over previously she since so soon some still '
-  + 'that the their then there these they this those though throughout to together ultimately unable under until upon '
-  + 'we what when where while who with without yet you').split(' '));
+// brought from what it knows of the series (maybe from after the last episode watched). A sentence's first word is
+// capitalised anyway, so it counts only when it is no common opener (RECAP_OPENERS) and no word of the source starts
+// as it does (its first five letters, the whole of a shorter one: "Tensions" for their "tension", "Determined" for
+// "determines"); "Zed kills Bo." still refused. Sentences end at . ! ? … or : and any closing quote or bracket.
+const RECAP_OPENERS = new Set(('a after again all also although amid an and angry anyway as at back because before '
+  + 'both but by convinced desperate despite determined during each earlier elsewhere even eventually every everyone '
+  + 'everything faced feeling finally following for from having he her here his how however i if in instead it its '
+  + 'just last later left like many meanwhile more most much my next no not nothing now once one only other our out '
+  + 'over previously realizing she since so some soon still suddenly that the their them then there these they '
+  + 'things this those though throughout to together trouble ultimately unable under unaware until upon we what '
+  + 'when where whether which while who whose why with within without worse yet you').split(' '));
 function unsourced(text, source) {
-  const known = new Set(source.toLowerCase().match(/[\p{L}\p{N}]+/gu));
-  return text.split(/[.!?…:]+\s+|\n+/).flatMap((s) => (s.match(/[\p{L}\p{N}]+/gu) || [])
-    .filter((w, i) => i > 0 || !RECAP_OPENERS.has(w.toLowerCase())))
+  const words = source.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+  const known = new Set(words);
+  const stems = new Set(words.filter((w) => w.length >= 5).map((w) => w.slice(0, 5)));
+  const sourced = (w) => known.has(w) || (w.length >= 6 && stems.has(w.slice(0, 5)));
+  return text.split(/[.!?…:]+["”’')\]]*\s+|\n+/).flatMap((s) => (s.match(/[\p{L}\p{N}]+/gu) || [])
+    .filter((w, i) => i > 0 || !(RECAP_OPENERS.has(w.toLowerCase()) || sourced(w.toLowerCase()))))
     .filter((w) => w.length > 1 && /^\p{Lu}/u.test(w) && !known.has(w.toLowerCase()));
 }
 
@@ -1217,8 +1229,8 @@ function unsourced(text, source) {
 // parsed here in ~1 ms (measured on The Office's, Foundation's, Slow Horses'), whole pages only asked when the seasons'
 // own have nothing. left(ms): what is left of the route's time, at most ms.
 // Namesakes: the pages are taken in the order of the titles asked (the article's own first), and one reached only
-// through a title without the article's "(American TV series)" ("The Office series 2", the British one) only when it
-// is a season's page whose lead links to the article.
+// through a title without the article's "(American TV series)" ("The Office series 2", the British one, or "List of
+// Show episodes") only when its lead links to the article.
 async function wikiSeasons(qid, seasons, left = (ms) => ms) {
   const got = new Map();
   // JSON from url, null on a failure (a timeout, an error status, a bad body): then failed, and what was read kept
@@ -1255,7 +1267,7 @@ async function wikiSeasons(qid, seasons, left = (ms) => ms) {
       const text = page.revisions?.[0]?.slots?.main?.content;
       const number = Number(page.title.match(/ (?:season|series) (\d+)$/)?.[1]); // a season's page: that season, whole
       if (!text || !(base === title || own.has(page.title) || page.title.includes(title)
-        || (number && linked.test(text.split(/\n==/)[0])))) continue;
+        || linked.test(text.split(/\n==/)[0]))) continue;
       for (const k of seasons) {
         if (got.has(k) || (number && number !== k)) continue;
         const found = wikiEpisodes(text, k, Boolean(number));

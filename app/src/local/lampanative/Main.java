@@ -1424,10 +1424,10 @@ public class Main extends Activity {
         String language = Settings.language(lang);
         String key = c.id() + "/" + upto[0] + "/" + upto[1] + " " + language;
         boolean asking = recapping.put(key, summary) == null; // else the one being written comes here
-        // its own thread, as play()'s: the recap may take a minute the first time, and one of the pool's three would
-        // sit there while posters and pages queue behind it
-        thread("story", () -> {
-            // the seasons of the last three
+        // the seasons of the last three on the pool; the recap on its own thread at once (a kept one doesn't wait for
+        // them), as play()'s: it may take a minute the first time, and one of the pool's three would sit there while
+        // posters and pages queue behind it
+        async(() -> {
             Set<Integer> numbers = new java.util.TreeSet<>();
             for (int[] e : last) numbers.add(e[0]);
             Map<Integer, List<Film.Episode>> seasons = new HashMap<>();
@@ -1452,7 +1452,8 @@ public class Main extends Activity {
                     list.addView(r);
                 }
             });
-            if (!asking) return;
+        });
+        if (asking) thread("story", () -> {
             String text = null;
             try { // ~5-60 s the first time (a reasoning model, and the translation); 140 s at most on the worker
                 text = new JSONObject(new String(read(Film.recapUrl(c, upto[0], upto[1], language), null,

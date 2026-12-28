@@ -4868,7 +4868,7 @@ test('recap: written from the episodes up to the last one watched, names checked
     const u = new URL(url);
     if (u.pathname === '/3/tv/5') return Response.json({ name: 'Show', first_air_date: '2020-01-01', external_ids: { wikidata_id: 'Q9' } });
     if (u.pathname === '/3/tv/5/season/1') return Response.json({ episodes: [{ episode_number: 1, name: 'One', overview: 'TMDB: Ana wakes up.' }, { episode_number: 2, name: 'One b', overview: 'TMDB two' }] });
-    if (u.pathname === '/3/tv/5/season/2') return new Response('down', { status: 500 });
+    if (u.pathname === '/3/tv/5/season/2') return Response.json({ episodes: [] });
     if (u.hostname === 'www.wikidata.org') return Response.json({ entities: { Q9: { sitelinks: { enwiki: { title: 'Show (TV series)' } } } } });
     const titles = u.searchParams.get('titles').split('|');
     wiki.push(titles);
@@ -4911,6 +4911,42 @@ test('recap: written from the episodes up to the last one watched, names checked
   assert.equal((await worker.fetch(new Request('https://w/recap/5/2/2'), e)).status, 403, 'the stick only');
 });
 
+// Wikipedia's titles followed: normalized, then redirected ("Show (TV series) season 1" to the series' page, its own);
+// a title redirected to a namesake's page left out; "List of Show episodes", not named after the "(TV series)" article,
+// taken when its lead links there; the oldest summaries dropped past RECAP_SOURCE_MAX; a sentence's first word that
+// only starts as a source word does ("Tensions", "Determined"), after a closing quote too, not taken for a name.
+test('recap: redirects, a parenthesised article\'s list of episodes, the source trimmed, openers', async () => {
+  const ep = (n, sum) => `{{Episode list\n |EpisodeNumber2 = ${n}\n |ShortSummary = ${sum}\n}}`;
+  const long = `Ana waits${' and waits'.repeat(3100)}.`;
+  const pages = {
+    'Show (TV series)': `The series.\n== Episodes ==\n=== Season 1 ===\n${ep(1, long)}${ep(2, 'Ana feels the tension.')}`,
+    'Show (British TV series)': `The British one.\n== Series 2 ==\n${ep(1, 'Kit meets Lu.')}`,
+    'List of Show episodes': `Episodes of [[Show (TV series)|Show]].\n== Season 2 ==\n${ep(1, 'Ana determines to go.')}`,
+  };
+  const wiki = [];
+  globalThis.fetch = async (url) => {
+    const u = new URL(url);
+    if (u.pathname === '/3/tv/8') return Response.json({ name: 'Show', first_air_date: '2020-01-01', external_ids: { wikidata_id: 'Q9' } });
+    if (u.pathname.startsWith('/3/tv/8/season/')) return Response.json({ episodes: [] });
+    if (u.hostname === 'www.wikidata.org') return Response.json({ entities: { Q9: { sitelinks: { enwiki: { title: 'Show (TV series)' } } } } });
+    const titles = u.searchParams.get('titles').split('|');
+    wiki.push(titles);
+    const normalized = [{ from: 'Show (TV series) season 1', to: 'Show (TV series) Season 1' }];
+    const redirects = [{ from: 'Show (TV series) Season 1', to: 'Show (TV series)' }, { from: 'Show series 2', to: 'Show (British TV series)' }];
+    const shown = new Set(titles.map((t) => { for (const r of [...normalized, ...redirects]) if (r.from === t) t = r.to; return t; }));
+    return Response.json({ query: { normalized: normalized.filter((r) => titles.includes(r.from)), redirects,
+      pages: [...shown].filter((t) => pages[t]).map((title) => ({ title, revisions: [{ slots: { main: { content: pages[title] } } }] })) } });
+  };
+  const e = { ...env, DB: d1(), AI: { calls: [], async run(model, input) { this.calls.push(input); return { choices: [{ message: { content: 'Tensions rise. "Ana waits." Determined, Ana goes.' } }] }; } } };
+  const res = await worker.fetch(new Request('https://w/recap/8/2/1', { headers: tv }), e);
+  assert.deepEqual(await res.json(), { text: 'Tensions rise. "Ana waits." Determined, Ana goes.' });
+  assert.equal(e.AI.calls.length, 1, 'no word taken for a name');
+  assert.equal(e.AI.calls[0].messages[1].content, 'Show (2020), up to season 2, episode 1.\n\n'
+    + 'Season 1, episode 2: Ana feels the tension.\nSeason 2, episode 1: Ana determines to go.', 'episode 1 past the limit, no Kit');
+  assert.equal(wiki.length, 2, 'season 2 from the list');
+  assert.equal(e.DB.raw.prepare('SELECT COUNT(*) AS n FROM recaps').get().n, 1);
+});
+
 // An episode's number: a double one's ("1–2", "5{{hr}}6") and NumParts' (EpisodeNumber2_1, _2) its last, so it is told
 // only once all of it is watched; one with no number (and an empty summary before it) left out, TMDB's overview in its
 // place. A Wikipedia read that fails keeps what the others gave, and the recap is sent but not kept.
@@ -4926,9 +4962,10 @@ ${Object.entries(params).map(([k, v]) => ` |${k} = ${v}`).join('\n')}
     + entry({ EpisodeNumber2: 5 }, '')
     + entry({ EpisodeNumber2: 'TBA' }, 'Dee leaves.')
     + entry({ EpisodeNumber2: '5{{hr}}6' }, 'Eve returns.') + '}}';
-  let wikiDown = true;
+  let wikiDown = true, tmdbDown = true;
   globalThis.fetch = async (url) => {
     const u = new URL(url);
+    if (tmdbDown && u.pathname === '/3/tv/7/season/2') return new Response('down', { status: 500 });
     if (u.pathname === '/3/tv/7') return Response.json({ name: 'Show', first_air_date: '2020-01-01', external_ids: { wikidata_id: 'Q9' } });
     if (u.pathname === '/3/tv/7/season/1') return Response.json({ episodes: [{ episode_number: 1, name: 'A', overview: 'TMDB a.' }] });
     if (u.pathname === '/3/tv/7/season/2') {
@@ -4944,6 +4981,12 @@ ${Object.entries(params).map(([k, v]) => ` |${k} = ${v}`).join('\n')}
   };
   const e = { ...env, DB: d1(), AI: { calls: [], async run(model, input) { this.calls.push(input); return { choices: [{ message: { content: 'Ana and Bo wed.' } }] }; } } };
   const get = (ep) => worker.fetch(new Request(`https://w/recap/7/2/${ep}`, { headers: tv }), e);
+  assert.equal((await get(1)).status, 502, 'TMDB\'s season 2 failed and Wikipedia has no E1: no season 1 recap for it');
+  assert.equal(e.AI.calls.length, 0);
+  assert.equal((await get(2)).status, 200, 'its E2 from Wikipedia: sent');
+  assert.equal(e.DB.raw.prepare('SELECT COUNT(*) AS n FROM recaps').get().n, 0, 'TMDB failed: not kept');
+  tmdbDown = false;
+  e.AI.calls = [];
   assert.deepEqual(await (await get(3)).json(), { text: 'Ana and Bo wed.' }, 'sent');
   assert.equal(e.AI.calls[0].messages[1].content, 'Show (2020), up to season 2, episode 3.\n\n'
     + 'Season 1, episode 1 "A": TMDB a.\nSeason 2, episode 1 "E1": TMDB 1.\nSeason 2, episode 2 "E2": Ana and Bo wed.\n'
