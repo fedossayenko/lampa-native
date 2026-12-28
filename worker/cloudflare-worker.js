@@ -2539,7 +2539,7 @@ const episodeKey = ([s, e], original) => lampaHash(`${s}${s > 10 ? ':' : ''}${e}
 // previous episode).
 async function episodesFrom(request, env, ctx, torrent, files, file, original, link, probe = false, quiet = false) {
   if (!episodeOf(file.short_name || file.name)) return [];
-  const all = files.filter((f) => VIDEO.test(f.name) && !/\bsample\b/i.test(f.name))
+  const all = files.filter((f) => VIDEO.test(f.name) && !isSample(f))
     .map((f) => ({ f, at: episodeOf(f.short_name || f.name) })).filter((x) => x.at)
     .sort((a, b) => a.at[0] - b.at[0] || a.at[1] - b.at[1] || b.f.size - a.f.size)
     .filter((x, i, a) => !i || x.at[0] !== a[i - 1].at[0] || x.at[1] !== a[i - 1].at[1]); // two of one: the bigger
@@ -2548,7 +2548,9 @@ async function episodesFrom(request, env, ctx, torrent, files, file, original, l
   const origin = new URL(request.url).origin;
   await keepLink(ctx, origin, torrent, file.id, link); // DDD's first ask for it costs no TorBox call
   const begin = probe ? 0 : from;
-  return Promise.all(all.slice(begin, begin + 30).map(async (x, i) => {
+  // a disc file (a raw .m2ts: no duration, DDD may not play it) ends the playlist before it, as Play never picks one
+  const disc = all.findIndex((x, i) => i > begin && DISC_FILE.test(String(x.f.name)));
+  return Promise.all(all.slice(begin, Math.min(begin + 30, disc < 0 ? Infinity : disc)).map(async (x, i) => {
     const key = probe || quiet ? '' : episodeKey(x.at, original);
     const prev = !probe && !quiet && from + i > 0 ? episodeKey(all[from + i - 1].at, original) : '';
     const sig = await signed(env, `${torrent}/${x.f.id}/${key}/${prev}`);
@@ -3182,14 +3184,15 @@ async function refreshForYou(env) {
 // The curator (research-2026-12-28, "Suggestions"): Home rows chosen for one account from candidates the worker already
 // has, never free-form (a free model "recommended" graded titles 8 times of 8 on 2026-12-28; asked to choose from a
 // given list it can't). The hourly cron's GET /curate/refresh (the worker's own call: its own 50 subrequests) makes per
-// account (curated.sql in foryou.sql):
+// account (curated.sql in foryou.sql), once a night (CURATE_HOUR) or each hour until its rows are made:
 // - the pool: For you's 60, New in 4K's newest UHD_POOL, and up to GEMS_MAX less-known recommendations of the Loved and
 //   Liked (under GEM_VOTES votes, TMDB 7+, out on digital); never what was graded, marked, played to 90 % or given up on
 //   (the play log), nor a kids' title (theirs is Kids mode's). /mine leaves out what CUB's history has played since.
 // - Because you loved X (BECAUSE_ROWS), from the newest Loved grown-up film with ROW_MIN usable recommendations.
-// - Watch again: Loved grown-up films with no timeline point and no play for WATCH_AGAIN_AFTER, a different dozen a day
+// - Watch again: Loved grown-up films with no timeline point and no play for WATCH_AGAIN_AFTER (not ones marked Not
+//   interested or Finish later; Watched it is fine), a different dozen a day
 //   (by id, the start moved on a row's worth daily: lampaHash of day + id kept each id length in id order).
-// - once a night (CURATE_HOUR, or while none were made) the LLM's CURATED_ROWS rows with a reason each for a title
+// - the LLM's CURATED_ROWS rows with a reason each for a title
 //   ("Because you loved Knives Out", "Hidden gems"), checked by curatedRows: candidates only, each once, FRANCHISE_MAX a
 //   franchise, GEM_SHARE under GEM_VOTES votes.
 // Search's Tonight themes choose from the same pool when the home server doesn't answer (themeFromPool).
@@ -3224,7 +3227,7 @@ function franchise(name) {
 // title once, FRANCHISE_MAX of a franchise in all rows, CURATED_CARDS a row, rows of ROW_MIN or more; then, while under
 // GEM_SHARE of the picks have under GEM_VOTES votes, the last well-known picks give way to the pool's unused gems.
 // -> [[title, [Home card]]]
-// Home's own rows' titles, which the app may act on ("For you", "Continue browsing"…), and the hourly "Because you
+// Home's own rows' titles, which the app may act on ("For you", "Continue browsing"…), and the nightly "Because you
 // loved X" (its X changes after the night's rows were made): never a curated row's title, nor one title twice.
 const HOME_TITLES = ['Continue browsing', 'For you', 'New in 4K', 'My list', 'Finish later', 'Rate what you watched', 'Watch again'];
 const titleKey = (t) => String(t).trim().toLowerCase();
@@ -3368,10 +3371,13 @@ async function refreshCurated(env, now) {
   if (!accounts.length) return;
   const [lessons, kidsOk, day, uhd, marks] = await Promise.all([playLessons(env), kidsKeys(env), digitalDay(env, now),
     env.DB.prepare('SELECT type, id, card FROM uhd WHERE card IS NOT NULL ORDER BY t DESC, pos LIMIT 100').all().then((r) => r.results),
-    env.DB.prepare('SELECT who, card FROM marks').all().then((r) => r.results)]);
+    env.DB.prepare('SELECT who, card, mark FROM marks').all().then((r) => r.results)]);
   const budget = { left: CURATE_FETCH };
   const night = new Date(now).getUTCHours() === CURATE_HOUR;
   for (const a of accounts) {
+    // the whole rebuild (pool, Because you loved, Watch again, the model) once a night, or until its rows are made: the
+    // other hours' runs would spend the 10 ms of CPU and TMDB's cards on the same answer
+    if (!night && a.picked) continue;
     const g = await gradeFields(env, a.who);
     const seeds = Object.keys(g).filter((k) => /^(movie|tv)_\d+$/.test(k) && WEIGHT[g[k]?.g] > 0);
     const have = new Map((await env.DB.prepare('SELECT key, list, name, kids FROM recs WHERE key IN (SELECT value FROM json_each(?))')
@@ -3417,7 +3423,9 @@ async function refreshCurated(env, now) {
       if (these.length < ROW_MIN) continue;
       because.push([have.get(k).name, these.map(([type, id]) => [type, Number(id)])]);
     }
-    const loved = Object.entries(g).filter(([k, v]) => /^movie_\d+$/.test(k) && v?.g === 2 && !isKids(k) && !marked.has(k));
+    // Watch again: not one marked Not interested or Finish later (Watched it is what Watch again is about)
+    const shelved = new Set(marks.filter((m) => m.who === a.who && (m.mark === 'thrown' || m.mark === 'scheduled')).map((m) => m.card));
+    const loved = Object.entries(g).filter(([k, v]) => /^movie_\d+$/.test(k) && v?.g === 2 && !isKids(k) && !shelved.has(k));
     const hashes = loved.map(([, v]) => lampaHash(v.card?.original_title || v.card?.title || ''));
     const recent = new Set((await env.DB.prepare('SELECT hash FROM timeline WHERE updated > ? AND hash IN (SELECT value FROM json_each(?))')
       .bind(now - WATCH_AGAIN_AFTER, JSON.stringify(hashes)).all()).results.map((r) => r.hash));
@@ -3864,7 +3872,7 @@ async function mine(request, env) {
   const lastPlayed = new Map();
   for (const b of all) if (!lastPlayed.has(keyOf(b))) lastPlayed.set(keyOf(b), Number(b.time) || 0); // newest first
   const extra = JSON.parse(curated[0]?.extra || '[]');
-  const watchAgain = (c) => grades[`${c[1]}_${c[0]}`] === 2 && !marks[`${c[1]}_${c[0]}`]
+  const watchAgain = (c) => grades[`${c[1]}_${c[0]}`] === 2 && !['thrown', 'scheduled'].includes(marks[`${c[1]}_${c[0]}`])
     && !(lastPlayed.get(`${c[1]}_${c[0]}`) > Date.now() - WATCH_AGAIN_AFTER);
   const [loved, again] = [[], []];
   for (const [title, cards] of extra) {

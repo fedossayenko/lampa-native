@@ -4605,3 +4605,37 @@ test('Tonight: D1 failing (or no curated table) is the free-form way; "With the 
     AbortSignal.timeout = timeout;
   }
 });
+
+// Merged review (2026-12-28)
+test('play a series\' episode: a disc file (.m2ts) ends the playlist before it; samples by isSample', async () => {
+  const files = [
+    { id: 4, name: 'Show S01/Show.S01E09.mkv', short_name: 'Show.S01E09.mkv', size: 3e9 },
+    { id: 5, name: 'Show S01/Show.S01E10.m2ts', short_name: 'Show.S01E10.m2ts', size: 3e9 },
+    { id: 6, name: 'Show S01/Show.S01E11.mkv', short_name: 'Show.S01E11.mkv', size: 3e9 },
+    { id: 7, name: 'Show S01/Sample/Show.S01E09.sample.mkv', short_name: 'Show.S01E09.sample.mkv', size: 1e7 },
+  ];
+  torbox({ ...ready, 'mylist?id': { success: true, data: { ...season, files } } });
+  const res = await series(seasonEnv(), 'file=1&name=Show.S01E09.mkv&tl=1&series=Show');
+  assert.deepEqual(res.playlist.map(([s, ep, , name]) => [s, ep, name]), [[1, 9, 'Show.S01E09.mkv']]);
+});
+
+test('curator: Watch again leaves out Not interested and Finish later, not Watched it; nightly, or each hour until rows are made', async () => {
+  const e = curatorEnv({ AI: { calls: 0, async run() { this.calls++; return { response: JSON.stringify(MODEL_ROWS) }; } } });
+  const mark = e.DB.raw.prepare("INSERT INTO marks (who, card, mark, t) VALUES ('42:7', ?, ?, 1)");
+  mark.run('movie_3', 'viewed');
+  mark.run('movie_4', 'thrown');
+  mark.run('movie_6', 'scheduled');
+  globalThis.fetch = async () => new Response('down', { status: 500 });
+  await curate(e, Date.UTC(2026, 11, 28, 5, 23)); // not the night's hour, but no rows yet: made
+  const row = () => e.DB.raw.prepare('SELECT extra, t FROM curated').get();
+  const again = (json) => JSON.parse(json).find(([t]) => t === 'Watch again')[1].map((c) => c[0]).sort((a, b) => a - b);
+  assert.deepEqual(again(row().extra), [1, 2, 3, 5]);
+  cub({ 'users/get': { user: { id: 42 } }, 'bookmarks/dump': cubDump([]) });
+  const { rows } = await (await getMine(e)).json();
+  assert.deepEqual(rows.find(([t]) => t === 'Watch again')[1].map((c) => c[0]).sort((a, b) => a - b), [1, 2, 3, 5]);
+  const t = row().t;
+  await curate(e, Date.UTC(2026, 11, 28, 6, 23));
+  assert.equal(row().t, t, 'rows made: the other hours skip the rebuild');
+  await curate(e, Date.UTC(2026, 11, 29, 2, 23));
+  assert.ok(row().t > t, 'the night\'s hour rebuilds');
+});

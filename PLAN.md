@@ -685,6 +685,11 @@ shaping; custom-drawn rows would only save Java heap, which is 3–6 MB (log row
       free-form way, not a 500; the pool's models end by what is left of the theme's 26 s (`askModel`'s `until`); the
       curator reads only the grade fields it needs from D1 (`gradeFields`), not 465 whole cards an hour; a curated row
       takes its picks only once it reaches 4; `inBecause` gone (one row); `extra` split once.
+    - **Merged review** (with step 15, 2026-12-28): the curator's whole rebuild (pool, Because you loved, Watch again,
+      the model) runs once a night, or each hour until an account's rows are made (other hours repeated the same answer
+      on the 10 ms of CPU); Watch again leaves out Not interested and Finish later only (Watched it is its point), in the
+      cron and /mine; a series' playlist (`episodesFrom`) ends before the first disc file (.m2ts/.mts/.vob/.iso), and
+      skips samples with `isSample`.
 15. **Plays that fail, after the research of 2026-12-28** (docs of the research repo, items 1, 4, 7, 8), built 2026-12-28, not
     yet on a stick; needs `worker/setup.sh` (play_log's new columns, the `discs` table) and the DDD fork's play-error build.
     - **The play log says how a play ended and what it played.** DDD's answer had only completion/limit/user, even after
