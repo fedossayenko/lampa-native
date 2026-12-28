@@ -5265,7 +5265,7 @@ test('recap: refusals, cut-off answers, API errors, missing summaries, shifted n
 });
 
 // Home's best-reviewed rows (bestRows): TMDB's candidates ranked by the film page's verdict, critics required
-async function bestHome(now, { mdbFails = false, yearFew = false, mdbSlow = null, home = (e) => worker.fetch(new Request('https://w/home', { headers: tv }), e, { waitUntil: () => {} }) } = {}) {
+async function bestHome(now, { mdbFails = false, mdbError200 = false, yearFew = false, mdbSlow = null, home = (e) => worker.fetch(new Request('https://w/home', { headers: tv }), e, { waitUntil: () => {} }) } = {}) {
   const film = (id) => ({ id, title: `F${id}`, release_date: '2026-05-01', poster_path: `/${id}.jpg`, vote_count: 500 });
   const ratings = (id, r) => ({ ids: { tmdb: id }, ratings: Object.entries(r).map(([source, value]) => ({ source, value })) });
   const shows = [11, 12, 13, 14, 15, 16].map((id) => ({ id, name: `S${id}`, first_air_date: '2026-03-01', poster_path: '/s.jpg' }));
@@ -5284,6 +5284,7 @@ async function bestHome(now, { mdbFails = false, yearFew = false, mdbSlow = null
   globalThis.fetch = async (url) => {
     asked.push(new URL(url));
     if (mdbSlow && new URL(url).hostname === 'api.mdblist.com') await mdbSlow;
+    if (mdbError200 && new URL(url).hostname === 'api.mdblist.com') return new Response(JSON.stringify({ error: 'Invalid API key' }));
     const body = answer(new URL(url).pathname, new URL(url).searchParams);
     return body ? new Response(JSON.stringify(body)) : new Response('down', { status: 500 });
   };
@@ -5370,6 +5371,27 @@ test('best rows: slower than BEST_WAIT → Home without them, not kept; built on
     const failed = await bestHome('2026-12-30T10:00:00Z', { home, mdbFails: true });
     await Promise.all(pending);
     assert.deepEqual([failed.best, failed.cache], [[], 'max-age=3600']);
+  } finally {
+    delete globalThis.caches;
+  }
+});
+
+test('an MDBList error sent as a 200: /mdblist answers 502 and keeps nothing; the best rows try again in an hour', async () => {
+  const kept = cacheStub();
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; return new Response(JSON.stringify({ error: 'Invalid API key' })); };
+  try {
+    const on = { ...env, PASS_THROUGH: '1', MDBLIST_API_KEY: 'k' };
+    const batch = () => worker.fetch(new Request('https://w/mdblist/movie', { method: 'POST', body: JSON.stringify({ ids: [1] }) }), on);
+    assert.equal((await batch()).status, 502);
+    assert.equal((await batch()).status, 502);
+    assert.equal(calls, 2, 'not kept: the second ask reached MDBList again');
+    const pending = [];
+    const home = (e) => worker.fetch(new Request('https://w/home', { headers: tv }), e, { waitUntil: (p) => pending.push(p) });
+    const failed = await bestHome('2026-12-31T10:00:00Z', { home, mdbError200: true });
+    await Promise.all(pending);
+    assert.deepEqual(failed.best, []);
+    assert.equal(kept.get('https://best.cache/v5/2026-12-31').headers.get('Cache-Control'), 'max-age=3600');
   } finally {
     delete globalThis.caches;
   }
