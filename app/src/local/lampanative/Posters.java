@@ -170,6 +170,7 @@ final class Posters extends Main.Part {
     }
 
     boolean near(ImageView p) {
+        if (Ui.cardOf(p).getVisibility() == View.GONE) return false; // a Best row's finished film (Main.hideFinished)
         p.getLocationOnScreen(m.at);
         var screen = m.getResources().getDisplayMetrics();
         return Layout.near(m.at[0], m.at[1], p.getWidth(), p.getHeight(), screen.widthPixels, screen.heightPixels);

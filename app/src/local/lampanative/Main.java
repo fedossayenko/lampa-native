@@ -493,7 +493,7 @@ public class Main extends Activity {
         for (ImageView p : posters) {
             if (p.getParent() instanceof FrameLayout f && Ui.cardOf(p).getTag() instanceof Home.Card c) {
                 badges(f, c, null);
-                hideFinished(Ui.cardOf(p), c);
+                hideFinished(Ui.cardOf(p), c, old);
             }
         }
         mine.removeAllViews();
@@ -647,7 +647,7 @@ public class Main extends Activity {
             for (Home.Card c : row.cards()) {
                 View card = card(c, title);
                 line.addView(card);
-                hideFinished(card, c);
+                hideFinished(card, c, null);
             }
         }
         if (!posters.isEmpty()) {
@@ -657,11 +657,20 @@ public class Main extends Activity {
     }
 
     // The Best rows (Best of <year>, Best new at home, Best new series) leave out what you fully watched (Cub.finished),
-    // shown again once it isn't (marked unwatched). Never the focused card: focus would drop out of the row.
-    // ponytail: GONE, not removed; its poster may still load
-    void hideFinished(View card, Home.Card c) {
+    // shown again once it isn't (marked unwatched). Never the card focus is on or comes back to (back: a film page's
+    // from, a sheet's overlayFrom): its requestFocus would fail on a hidden one. A row with none left goes, title too.
+    // ponytail: GONE, not removed (Posters.near skips it)
+    void hideFinished(View card, Home.Card c, View back) {
         if (!via.getOrDefault(card, "").startsWith("home:Best ")) return;
-        card.setVisibility(cub.finished(Timeline.card(c)) && !card.hasFocus() ? View.GONE : View.VISIBLE);
+        boolean keep = card.hasFocus() || back != null && card instanceof ViewGroup g && Ui.inside(back, g) || back == card;
+        card.setVisibility(cub.finished(Timeline.card(c)) && !keep ? View.GONE : View.VISIBLE);
+        if (!(card.getParent() instanceof ViewGroup line) || !(line.getParent() instanceof View strip)
+            || !(strip.getParent() instanceof ViewGroup list)) return;
+        boolean any = false;
+        for (int i = 0; i < line.getChildCount(); i++) any |= line.getChildAt(i).getVisibility() == View.VISIBLE;
+        int at = list.indexOfChild(strip);
+        strip.setVisibility(any ? View.VISIBLE : View.GONE);
+        if (at > 0) list.getChildAt(at - 1).setVisibility(any ? View.VISIBLE : View.GONE); // the row's title
     }
 
     // A Home card: Home's poster window loads its poster; focus puts its row at the top.
