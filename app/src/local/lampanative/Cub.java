@@ -233,6 +233,11 @@ final class Cub {
             return grades.containsKey(card) || "viewed".equals(m) || "thrown".equals(m) || seen.contains(card);
         }
 
+        // Fully watched (the Best rows hide it): a film played to 90 % or marked Watched it; a grade alone isn't.
+        boolean finished(String card) {
+            return seen.contains(card) || "viewed".equals(marks.get(card));
+        }
+
         // "coming", by date.
         private static List<Coming> coming(JSONObject o) {
             List<Coming> out = new ArrayList<>();

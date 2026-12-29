@@ -491,7 +491,10 @@ public class Main extends Activity {
         // Home's TMDB rows are built once: their badges follow your grades and films started (a film finished
         // mustn't keep its "53m left" for the days the app stays open)
         for (ImageView p : posters) {
-            if (p.getParent() instanceof FrameLayout f && Ui.cardOf(p).getTag() instanceof Home.Card c) badges(f, c, null);
+            if (p.getParent() instanceof FrameLayout f && Ui.cardOf(p).getTag() instanceof Home.Card c) {
+                badges(f, c, null);
+                hideFinished(Ui.cardOf(p), c);
+            }
         }
         mine.removeAllViews();
         String plan = Home.torboxLine(cub.torboxDays());
@@ -641,12 +644,24 @@ public class Main extends Activity {
         for (Home.Row row : data) {
             TextView title = ux.text(row.title(), 22, Color.WHITE);
             LinearLayout line = ux.strip(rows, title, stride);
-            for (Home.Card c : row.cards()) line.addView(card(c, title));
+            for (Home.Card c : row.cards()) {
+                View card = card(c, title);
+                line.addView(card);
+                hideFinished(card, c);
+            }
         }
         if (!posters.isEmpty()) {
             firstCard = Ui.cardOf(posters.get(0));
             firstCard.requestFocus();
         }
+    }
+
+    // The Best rows (Best of <year>, Best new at home, Best new series) leave out what you fully watched (Cub.finished),
+    // shown again once it isn't (marked unwatched). Never the focused card: focus would drop out of the row.
+    // ponytail: GONE, not removed; its poster may still load
+    void hideFinished(View card, Home.Card c) {
+        if (!via.getOrDefault(card, "").startsWith("home:Best ")) return;
+        card.setVisibility(cub.finished(Timeline.card(c)) && !card.hasFocus() ? View.GONE : View.VISIBLE);
     }
 
     // A Home card: Home's poster window loads its poster; focus puts its row at the top.

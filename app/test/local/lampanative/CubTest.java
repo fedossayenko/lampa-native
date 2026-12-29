@@ -57,6 +57,15 @@ class CubTest {
         assert Home.torboxLine(1).contains("in 1 day:") && Home.torboxLine(0).contains("has ended");
     }
 
+    // Fully watched: played to 90 % or marked Watched it; graded only, Finish later or Not interested isn't.
+    void testFinished() {
+        Cub.Mine m = Cub.Mine.parse("{\"rows\":[],\"seen\":[\"movie_1\"],\"grades\":{\"movie_3\":\"2\"},"
+            + "\"marks\":{\"movie_2\":\"viewed\",\"movie_4\":\"scheduled\",\"movie_5\":\"thrown\"}}");
+        assert m.finished("movie_1") && m.finished("movie_2");
+        assert !m.finished("movie_3") && !m.finished("movie_4") && !m.finished("movie_5") && !m.finished("tv_1");
+        assert !Cub.Mine.parse("").finished("movie_1");
+    }
+
     void testMarks() {
         assert Cub.Mine.parse("{\"rows\":[],\"marks\":{\"tv_93740\":\"scheduled\",\"movie_7340\":\"thrown\"}}").marks()
             .equals(java.util.Map.of("tv_93740", "scheduled", "movie_7340", "thrown"));
