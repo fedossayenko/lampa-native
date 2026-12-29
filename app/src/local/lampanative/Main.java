@@ -12,6 +12,7 @@ import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -491,11 +492,9 @@ public class Main extends Activity {
         // Home's TMDB rows are built once: their badges follow your grades and films started (a film finished
         // mustn't keep its "53m left" for the days the app stays open)
         for (ImageView p : posters) {
-            if (p.getParent() instanceof FrameLayout f && Ui.cardOf(p).getTag() instanceof Home.Card c) {
-                badges(f, c, null);
-                hideFinished(Ui.cardOf(p), c, old);
-            }
+            if (p.getParent() instanceof FrameLayout f && Ui.cardOf(p).getTag() instanceof Home.Card c) badges(f, c, null);
         }
+        hideFinished(old);
         mine.removeAllViews();
         String plan = Home.torboxLine(cub.torboxDays());
         if (plan != null) mine.addView(ux.text(plan, 18, Home.ORANGE)); // never focused: the rows' keys pass it by
@@ -529,7 +528,7 @@ public class Main extends Activity {
         View target = at < 0 ? null : Ui.cardOf(minePosters.get(at));
         if (History.HISTORY.equals(was)) target = historyScreen.historyTile;
         if (Year.YEAR.equals(was) && year > 0) target = yearScreen.tile;
-        if (target == null && was != null && !posters.isEmpty()) target = Ui.cardOf(posters.get(0));
+        if (target == null && was != null) target = firstShown();
         if (page != null) {
             if (was != null) from = target; // Back lands there
         } else if (overlay != null) {
@@ -539,6 +538,8 @@ public class Main extends Activity {
         } else if (old != null) { // its row back at the top once laid out (the card's own focus listener)
             scroll.post(() -> {
                 if (old.hasFocus() && old.getOnFocusChangeListener() != null) old.getOnFocusChangeListener().onFocusChange(old, true);
+                // a Best row's card before it hidden: the strip keeps its scroll, so bring the card back in (alignedScroll)
+                if (old.hasFocus()) old.requestRectangleOnScreen(new Rect(0, 0, old.getWidth(), old.getHeight()), true);
             });
         }
     }
@@ -644,33 +645,40 @@ public class Main extends Activity {
         for (Home.Row row : data) {
             TextView title = ux.text(row.title(), 22, Color.WHITE);
             LinearLayout line = ux.strip(rows, title, stride);
-            for (Home.Card c : row.cards()) {
-                View card = card(c, title);
-                line.addView(card);
-                hideFinished(card, c, null);
-            }
+            for (Home.Card c : row.cards()) line.addView(card(c, title));
+            if (row.title().startsWith("Best ")) bests.add(new Best(title, (View) line.getParent(), line));
         }
-        if (!posters.isEmpty()) {
-            firstCard = Ui.cardOf(posters.get(0));
-            firstCard.requestFocus();
-        }
+        hideFinished(null);
+        firstCard = firstShown();
+        if (firstCard != null) firstCard.requestFocus();
     }
 
     // The Best rows (Best of <year>, Best new at home, Best new series) leave out what you fully watched (Cub.finished),
-    // shown again once it isn't (marked unwatched). Never the card focus is on or comes back to (back: a film page's
-    // from, a sheet's overlayFrom): its requestFocus would fail on a hidden one. A row with none left goes, title too.
+    // shown again once it isn't (marked unwatched). Never back, the card focus is on or comes back to (a film page's
+    // from, a sheet's overlayFrom): requestFocus fails on a hidden one. A row with none left goes, title too.
     // ponytail: GONE, not removed (Posters.near skips it)
-    void hideFinished(View card, Home.Card c, View back) {
-        if (!via.getOrDefault(card, "").startsWith("home:Best ")) return;
-        boolean keep = card.hasFocus() || back != null && card instanceof ViewGroup g && Ui.inside(back, g) || back == card;
-        card.setVisibility(cub.finished(Timeline.card(c)) && !keep ? View.GONE : View.VISIBLE);
-        if (!(card.getParent() instanceof ViewGroup line) || !(line.getParent() instanceof View strip)
-            || !(strip.getParent() instanceof ViewGroup list)) return;
-        boolean any = false;
-        for (int i = 0; i < line.getChildCount(); i++) any |= line.getChildAt(i).getVisibility() == View.VISIBLE;
-        int at = list.indexOfChild(strip);
-        strip.setVisibility(any ? View.VISIBLE : View.GONE);
-        if (at > 0) list.getChildAt(at - 1).setVisibility(any ? View.VISIBLE : View.GONE); // the row's title
+    record Best(View title, View strip, LinearLayout line) {}
+    final List<Best> bests = new ArrayList<>();
+
+    void hideFinished(View back) {
+        bests.removeIf(b -> b.strip().getParent() != rows); // Home built again
+        for (Best b : bests) {
+            boolean any = false;
+            for (int i = 0; i < b.line().getChildCount(); i++) {
+                View card = b.line().getChildAt(i);
+                boolean hide = card != back && card.getTag() instanceof Home.Card c && cub.finished(Timeline.card(c));
+                card.setVisibility(hide ? View.GONE : View.VISIBLE);
+                any |= !hide;
+            }
+            b.title().setVisibility(any ? View.VISIBLE : View.GONE);
+            b.strip().setVisibility(any ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    // Home's first card not hidden (null: none).
+    View firstShown() {
+        for (ImageView p : posters) if (Ui.cardOf(p).getVisibility() == View.VISIBLE) return Ui.cardOf(p);
+        return null;
     }
 
     // A Home card: Home's poster window loads its poster; focus puts its row at the top.
